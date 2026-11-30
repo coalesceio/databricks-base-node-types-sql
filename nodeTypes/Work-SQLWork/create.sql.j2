@@ -42,7 +42,13 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
                 or currentMatType != desiredMatType
                 or (nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath and not nsNodeVariables.viewRenamed)
                 or viewDefinitionChanged %}
-            {{ stage('Create Work View', true, "sql", "create") }}
+            {# First deploy: a typed "create" stage. On a redeploy (recreate) a plain stage, so it runs in template
+               order - Coalesce ran a typed create after the untyped Set Tags that follow it #}
+            {%- if currentState is defined %}
+                {{ stage('Create Work View') }}
+            {%- else %}
+                {{ stage('Create Work View', true, "sql", "create") }}
+            {%- endif %}
             CREATE OR REPLACE VIEW {{ nsNodeVariables.desObjectNameFullPath }}
             {{ view_definition_sql(desiredState) }}
 
@@ -92,13 +98,19 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
 
             {# Drop current table before recreating it #}
             {%- if nsConfigVariables.createTable %}
-                {{ stage('Drop Current ' + currentMatType + ' - ' + currentState.node.name, true, "sql", "drop") }}
+                {{ stage('Drop Current ' + currentMatType + ' - ' + currentState.node.name) }}
                 DROP {{ drop_materialization(currentMatType) }} {{ nsNodeVariables.curObjectNameFullPath }}
                 {%- set nsNodeVariables.metaDataChanged = true %}
             {%- endif %}
 
             {# CreateSQL for Table #}
-            {{ stage('Create Work Table', true, "sql", "create") }}
+            {# First deploy: a typed "create" stage. On a redeploy (recreate) a plain stage, so it runs in template
+               order - Coalesce ran a typed create after the untyped Set Tags that follow it #}
+            {%- if currentState is defined %}
+                {{ stage('Create Work Table') }}
+            {%- else %}
+                {{ stage('Create Work Table', true, "sql", "create") }}
+            {%- endif %}
             CREATE OR REPLACE TABLE {{ nsNodeVariables.desObjectNameFullPath }}
             (
                 {%- for col in columns %}
