@@ -42,7 +42,13 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
                 or currentMatType != desiredMatType
                 or (nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath and not nsNodeVariables.viewRenamed)
                 or viewDefinitionChanged %}
-            {{ stage('Create Dimension View', true, "sql", "create") }}
+            {# First deploy: a typed "create" stage. On a redeploy (recreate) a plain stage, so it runs in template
+               order - Coalesce ran a typed create after the untyped Set Tags that follow it #}
+            {%- if currentState is defined %}
+                {{ stage('Create Dimension View') }}
+            {%- else %}
+                {{ stage('Create Dimension View', true, "sql", "create") }}
+            {%- endif %}
             CREATE OR REPLACE VIEW {{ nsNodeVariables.desObjectNameFullPath }}
             {{ view_definition_sql(desiredState) }}
 
@@ -102,7 +108,13 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
             {%- endif %}
 
             {# CreateSQL for Table #}
-            {{ stage('Create Dimension Table', true, "sql", "create") }}
+            {# First deploy: a typed "create" stage. On a redeploy (recreate) a plain stage, so it runs in template
+               order - Coalesce ran a typed create after the untyped Set Tags that follow it #}
+            {%- if currentState is defined %}
+                {{ stage('Create Dimension Table') }}
+            {%- else %}
+                {{ stage('Create Dimension Table', true, "sql", "create") }}
+            {%- endif %}
             CREATE OR REPLACE TABLE {{ nsNodeVariables.desObjectNameFullPath }}
             (
                 {%- for col in columns %}
