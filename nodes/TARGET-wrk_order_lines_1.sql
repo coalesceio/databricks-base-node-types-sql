@@ -4,8 +4,8 @@
 @writeMode("truncateInsert")
 @tag("PII12", "YES")
 SELECT
-    `lineitem`.`l_orderkey`                                                         AS `l_orderkey`     @id("423a47") @description("Order key - identifies the order this line belongs to") @not_null,
-    CAST(`lineitem`.`l_linenumber` AS BIGINT)                                                       AS `l_linenumber`   @id("4ff4a3") @clusterKey(1) @description("Line number within the order; with l_orderkey forms the order line grain") @not_null,
+    `lineitem`.`l_orderkey`                                                         AS `l_orderkey`     @id("423a47") @description("Order key - identifies the order this line belongs to") @not_null @partitionBy,
+    CAST(`lineitem`.`l_linenumber` AS BIGINT)                                                       AS `l_linenumber`   @id("4ff4a3") @description("Line number within the order; with l_orderkey forms the order line grain") @not_null,
     `orders`.`o_custkey`                                                            AS `o_custkey`      @id("102780") @description("Customer key of the customer who placed the order"),
     `lineitem`.`l_partkey`                                                          AS `l_partkey`      @id("182ad8") @description("Part key of the item ordered on this line") @not_null,
     `lineitem`.`l_suppkey`                                                          AS `l_suppkey`      @id("7e6613") @description("Supplier key of the supplier fulfilling this line") @not_null,
