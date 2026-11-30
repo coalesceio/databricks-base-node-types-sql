@@ -2,11 +2,10 @@
 @nodeType("SQLWork")
 @materializationType("view")
 @description("View to test rename, comment and tag changes")
-@tag("env", "dev")
 SELECT
      `client_id` AS `client_id`,
      `client_name` AS `client_name`,
-     `email` AS `email` @description("Client email"),
+     `email` AS `email` @description("Client email new"),
      `region` AS `region`,
      `update_time` AS `update_time`
 FROM {{ ref('SRC', 'clients') }} `clients`
