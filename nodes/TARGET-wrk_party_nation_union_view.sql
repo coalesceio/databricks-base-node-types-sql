@@ -3,6 +3,7 @@
 @description("Multi-source work table - UNION / UNION ALL: customers and suppliers stacked into one party list (UNION ALL), enriched with a de-duplicated nation list combined from SRC.nation and SRC2.nation (UNION)")
 @writeMode("truncateInsert")
 @materializationType("view")
+@tag("PII12", "YES")
 WITH `ALL_NATIONS` AS (
     SELECT `n_nationkey`, `n_name`, `n_regionkey`
     FROM {{ ref('SRC', 'nation') }}
