@@ -5,7 +5,7 @@
 @tag("PII12", "YES")
 SELECT
     `customer`.`c_custkey`                                                       AS `c_custkey`    @id("6f52d6") @primaryKey(1) @notNull @uniqueness,
-    CAST(COALESCE(NULLIF(TRIM(`customer`.`c_name`), ''), 'UNKNOWN') AS STRING)   AS `c_name`       @id("459b6c"),
+    CAST(COALESCE(NULLIF(TRIM(`customer`.`c_name`), ''), 'UNKNOWN') AS STRING)   AS `c_name`       @id("459b6c") @clusterKey(1),
     CAST(`customer`.`c_address` AS STRING)                                       AS `c_address`    @id("d6ec0b") ,
     CAST(`customer`.`c_phone` AS STRING)                                         AS `c_phone`      @id("28a1f9") ,
     `customer`.`c_nationkey`                                                     AS `c_nationkey`  @id("6037e7"),
