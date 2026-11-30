@@ -2,7 +2,7 @@
 @nodeType("SQLWork")
 SELECT
      CAST(COALESCE(`client_id`, -1) AS INT) AS `client_id`,
-     `client_name` AS `client_name` @defaultValue("A"),
+     `client_name` AS `client_name` @defaultValue("'A'"),
      `email` AS `email`,
      `region` AS `region`,
      `update_time` AS `update_time`

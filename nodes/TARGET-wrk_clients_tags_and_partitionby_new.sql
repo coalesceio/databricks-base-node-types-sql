@@ -6,6 +6,6 @@ SELECT
      `client_id` AS `client_id` @primaryKey(1) @description("ID column"),
      `client_name` AS `client_name` @notNull @partitionBy,
      `email` AS `email` @not_null,
-     `region` AS `region`  @defaultValue("A"),
+     `region` AS `region`  @defaultValue("'A'"),
      `update_time` AS `update_time`
 FROM {{ ref('SRC', 'clients') }} `clients`
