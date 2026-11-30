@@ -91,6 +91,12 @@ macroString: |-
       {%- set nsNodeVariables.alterObjectNameFullPath = nsNodeVariables.desObjectNameFullPath
                                                         if nsNodeVariables.desiredMatType == 'view'
                                                         else nsNodeVariables.cloneObjectNameFullPath -%}
+      {#- A view renamed or moved within its catalog is renamed with ALTER VIEW ... RENAME TO (it keeps its
+          comments, tags and grants); a move to another catalog drops and recreates it #}
+      {%- set nsNodeVariables.viewRenamed = nsNodeVariables.currentMatType == 'view'
+                                             and nsNodeVariables.desiredMatType == 'view'
+                                             and nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath
+                                             and (currentCatalog | string | lower) == (desiredCatalog | string | lower) -%}
     {%- endif -%}
 
     {#- Redeploy: current columns with no desired column of the same id are being dropped
@@ -122,6 +128,7 @@ macroString: |-
       alterObjectNameFullPath               what alter_ macros change: clone (table) / view
       droppedColumns / renamedColumns       backtick-quoted current column names
       tableReplaced                         set by alter_clone_swap_sql() once the clone replaced the table
+      viewRenamed                           a view renamed / moved within its catalog (ALTER VIEW ... RENAME TO)
       metaDataChanged                       set by the redeploy macros
   ===========================================================================#}
   {%- set nsNodeVariables = namespace(desiredMatType = "",
@@ -135,6 +142,7 @@ macroString: |-
                                       droppedColumns = [],
                                       renamedColumns = [],
                                       tableReplaced = false,
+                                      viewRenamed = false,
                                       metaDataChanged = false) -%}
   {{- initialize_node_variables(nsNodeVariables) -}}
 
@@ -1071,8 +1079,10 @@ macroString: |-
 
   {#===========================================================================
     view_definition_sql(state, withOptions): view column list, column comments, view COMMENT and
-    AS SELECT for a state. Databricks has no ALTER for a view's comment, so it is always part of the
-    definition (a comment change recreates the view); withOptions is kept for parity and has no effect.
+    AS SELECT for a state. withOptions=false leaves out the view COMMENT: used to compare two
+    definitions, since a view comment change alone is made with COMMENT ON (view_options_alter_sql).
+    ALTER VIEW ... AS is not used: it drops the column comments (tested on Databricks), so a
+    changed definition recreates the view.
   ===========================================================================#}
   {%- macro view_definition_sql(state, withOptions=true) -%}
       (
@@ -1082,7 +1092,9 @@ macroString: |-
               {%- if not loop.last -%}, {%- endif %}
           {%- endfor %}
       )
+      {%- if withOptions %}
       {{ get_object_options_sql(state.config, state.node.description, false, state.columns, true) }}
+      {%- endif %}
       AS
       {{ state.sources[0].cteString }}
       SELECT {{ state.sources[0].selectModifier | default('', true) }}
@@ -1094,11 +1106,31 @@ macroString: |-
   {%- endmacro -%}
 
   {#===========================================================================
-    view_options_alter_sql(currentState, desiredState): the view tag changes ("Unset Tags" /
-    "Set Tags") when the definition is unchanged; '' when none changed.
+    view_options_alter_sql(currentState, desiredState): when the definition is unchanged, the view
+    comment change ("Alter View Comment", COMMENT ON - ALTER VIEW can not set it) and the view tag
+    changes ("Unset Tags" / "Set Tags"); '' when none changed.
   ===========================================================================#}
   {%- macro view_options_alter_sql(currentState, desiredState) -%}
+      {%- set currentDescription = currentState.node.description | default('', true) | trim -%}
+      {%- set desiredDescription = desiredState.node.description | default('', true) | trim -%}
+      {%- if currentDescription != desiredDescription %}
+          {{ stage('Alter View Comment') }}
+          COMMENT ON TABLE {{ nsNodeVariables.desObjectNameFullPath }} IS {{ ("'" ~ sql_string(desiredDescription) ~ "'") if desiredDescription | length > 0 else 'NULL' }}
+      {%- endif %}
       {{ alter_tags_sql('VIEW', nsNodeVariables.desObjectNameFullPath, currentState.config.tag, desiredState.config.tag) }}
+  {%- endmacro -%}
+
+  {#===========================================================================
+    view_rename_sql(): "Rename View" (ALTER VIEW ... RENAME TO) when the view was renamed or moved
+    within its catalog. The view keeps its definition, comments, tags and grants (tested on
+    Databricks); a changed definition is then recreated under the new name.
+  ===========================================================================#}
+  {%- macro view_rename_sql() -%}
+      {%- if nsNodeVariables.viewRenamed %}
+          {{ stage('Rename View') }}
+          ALTER VIEW {{ nsNodeVariables.curObjectNameFullPath }} RENAME TO {{ nsNodeVariables.desObjectNameFullPath }}
+          {%- set nsNodeVariables.metaDataChanged = true -%}
+      {%- endif %}
   {%- endmacro -%}
 
   {#===========================================================================
@@ -1127,7 +1159,8 @@ macroString: |-
           {%- set dropCurrent = nodeDeleted
                                 or currentMatType != nsNodeVariables.desiredMatType
                                 or (nsNodeVariables.desiredMatType == 'view'
-                                    and nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath) -%}
+                                    and nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath
+                                    and not nsNodeVariables.viewRenamed) -%}
 
           {%- if nodeDeleted and currentMatType != 'view' %}
               {{ stage('Delete Table') }}

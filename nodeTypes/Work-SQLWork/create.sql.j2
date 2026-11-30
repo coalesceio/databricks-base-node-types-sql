@@ -25,22 +25,22 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
 
     {%- if desiredMatType == 'view' %}
 
-        {# Drop the current object if it was another type, or the view was renamed/moved #}
+        {# Drop the current object if it was another type, or the view moved to another catalog #}
         {{ object_drop_sql() }}
 
-        {# Did the view definition change (columns, column comments, view comment, SELECT)? Render it for both states and compare #}
-        {%- set viewDefinitionChanged = currentState is not defined
-                or (currentState != desiredState
-                    and view_definition_sql(currentState) != view_definition_sql(desiredState)) %}
+        {# Renamed / moved within its catalog: ALTER VIEW ... RENAME TO (keeps comments, tags and grants) #}
+        {{ view_rename_sql() }}
 
-        {# Which view tags changed? Only those are set / unset #}
-        {%- set viewOptionsAlter = view_options_alter_sql(currentState, desiredState) | trim
-                if (currentState is defined and currentState != desiredState) else '' %}
+        {# Did the view definition change (columns, column comments, SELECT)? Rendered for both states
+           without the view comment, which alone is changed with COMMENT ON #}
+        {%- set viewDefinitionChanged = currentState is defined
+                and currentState != desiredState
+                and view_definition_sql(currentState, false) != view_definition_sql(desiredState, false) %}
 
         {# CreateSQL for View #}
         {%- if currentState is not defined
                 or currentMatType != desiredMatType
-                or nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath
+                or (nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath and not nsNodeVariables.viewRenamed)
                 or viewDefinitionChanged %}
             {{ stage('Create Work View', true, "sql", "create") }}
             CREATE OR REPLACE VIEW {{ nsNodeVariables.desObjectNameFullPath }}
@@ -49,15 +49,16 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
             {# Unity Catalog tags are not part of CREATE VIEW: set them after it #}
             {{ alter_tags_sql('VIEW', nsNodeVariables.desObjectNameFullPath, none, config.tag, true) }}
 
-        {%- elif viewOptionsAlter | length > 0 %}
-
-            {# Definition unchanged, tags changed: Unset Tags / Set Tags with only the changed keys #}
-            {{ viewOptionsAlter }}
-
         {%- elif currentState != desiredState %}
 
-            {# Definition and tags unchanged (e.g. tests or run settings): record a metadata-only change #}
-            {{ alter_metadata_sql() }}
+            {# Definition unchanged: Alter View Comment / Unset Tags / Set Tags for only what changed #}
+            {%- set viewOptionsAlter = view_options_alter_sql(currentState, desiredState) | trim %}
+            {%- if viewOptionsAlter | length > 0 %}
+                {{ viewOptionsAlter }}
+            {%- else %}
+                {# Nothing altered (e.g. tests or run settings): record a metadata-only change #}
+                {{ alter_metadata_sql() }}
+            {%- endif %}
 
         {%- endif %}
 
