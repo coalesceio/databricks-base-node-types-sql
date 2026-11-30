@@ -9,7 +9,7 @@ SELECT
     `s_name`                                 AS `s_name`              @id("13c811"),
     `s_address`                              AS `s_address`           @id("a31082") @isChangeTracking,
     `s_phone`                                AS `s_phone`             @id("1a0c2d") @isChangeTracking,
-    `s_acctbal`                              AS `s_acctbal`           @id("1ab9c9"),
+    `s_acctbal1`                              AS `s_acctbal`           @id("1ab9c9"),
     `n_name`                                 AS `n_name`              @id("4772da"),
     `r_name`                                 AS `r_name`              @id("942a67"),
     1                                        AS `SYSTEM_VERSION`      @id("79a84c") @isSystemVersion,
@@ -17,4 +17,4 @@ SELECT
     CAST(CURRENT_TIMESTAMP AS TIMESTAMP)     AS `SYSTEM_CREATE_DATE`  @id("ce5229") @isSystemCreateDate,
     CAST(CURRENT_TIMESTAMP AS TIMESTAMP)     AS `SYSTEM_UPDATE_DATE`  @id("d11d7d") @isSystemUpdateDate,
     CAST('2999-12-31 00:00:00' AS TIMESTAMP) AS `SYSTEM_END_DATE`     @id("3aa315") @isSystemEndDate
-FROM {{ ref('TARGET', 'wrk_supplier_nation') }} `wrk_supplier_nation`
+FROM {{ ref('TARGET', 'wrk_supplier_nation1') }} `wrk_supplier_nation`
