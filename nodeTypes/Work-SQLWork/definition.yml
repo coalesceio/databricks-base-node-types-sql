@@ -151,7 +151,7 @@ metadata:
 
         column:
 
-        - groupName: Table Specific Options
+        - groupName: Create Options
           description: >-
             Tables only: keys, clustering, partitioning and column tags. Ignored when the node is a view.
           items:

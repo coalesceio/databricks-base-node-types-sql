@@ -75,8 +75,7 @@ In the SQL editor the annotations are grouped:
 
 | **Group** | **Node annotations** | **Column annotations** |
 |---|---|---|
-| **Create Options** | `@materializationType`, `@tag` | — |
-| **Table Specific Options** | — | `@primaryKey`, `@clusterKey`, `@partitionBy`, `@tag` |
+| **Create Options** | `@materializationType`, `@tag` | `@primaryKey`, `@clusterKey`, `@partitionBy`, `@tag` |
 | **Load Options** | `@writeMode`, `@mergeStrategy`, `@zeroKey` | `@isBusinessKey`, `@isChangeTracking`, `@lastModifiedTracking`, `@isSurrogateKey`, `@zeroKey`, `@inHash` |
 | **System Columns** | — | `@isSystemVersion`, `@isSystemCurrentFlag`, `@isSystemCreateDate`, `@isSystemUpdateDate`, `@isSystemEndDate` |
 | **Other Options** | `@disableTests`, `@tests`, `@preSQL`, `@postSQL` | — |
