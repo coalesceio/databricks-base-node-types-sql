@@ -1168,7 +1168,13 @@ macroString: |-
           {%- endif %}
 
           {%- if dropCurrent %}
+              {#- A deleted node keeps a typed "drop" stage; on a redeploy it is a plain stage, so it runs in
+                  template order (Coalesce does not keep typed stages in template order) #}
+              {%- if nodeDeleted %}
               {{ stage('Drop Current ' + currentMatType + ' - ' + currentState.node.name, true, "sql", "drop") }}
+              {%- else %}
+              {{ stage('Drop Current ' + currentMatType + ' - ' + currentState.node.name) }}
+              {%- endif %}
               DROP {{ drop_materialization(currentMatType) }} {{ nsNodeVariables.curObjectNameFullPath }}
               {%- set nsNodeVariables.metaDataChanged = true -%}
           {%- endif %}
@@ -1443,7 +1449,8 @@ macroString: |-
           CREATE OR REPLACE TABLE {{ desiredPath }} DEEP CLONE {{ clonePath }} {{ tableProperties }}
 
           {%- if pathChanged %}
-              {{ stage('Drop Current Table - ' + currentState.node.name, true, "sql", "drop") }}
+              {#- A plain stage: it must run after Replace Table using Clone, in template order #}
+              {{ stage('Drop Current Table - ' + currentState.node.name) }}
               DROP TABLE IF EXISTS {{ currentPath }}
           {%- endif %}
 

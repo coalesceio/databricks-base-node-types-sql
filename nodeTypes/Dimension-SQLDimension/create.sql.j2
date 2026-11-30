@@ -102,7 +102,7 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
 
             {# Drop current table before recreating it #}
             {%- if nsConfigVariables.createTable %}
-                {{ stage('Drop Current ' + currentMatType + ' - ' + currentState.node.name, true, "sql", "drop") }}
+                {{ stage('Drop Current ' + currentMatType + ' - ' + currentState.node.name) }}
                 DROP {{ drop_materialization(currentMatType) }} {{ nsNodeVariables.curObjectNameFullPath }}
                 {%- set nsNodeVariables.metaDataChanged = true %}
             {%- endif %}
