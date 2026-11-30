@@ -3,7 +3,7 @@
 @tag("pii1", "yes")
 SELECT
      `client_id` AS `client_id`,
-     `client_name` AS `client_name`,
+     `client_name` AS `client_name` @partitionBy,
      `email` AS `email`,
      `region` AS `region`,
      `update_time` AS `update_time`
