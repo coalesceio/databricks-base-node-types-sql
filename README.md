@@ -189,9 +189,9 @@ After the Work Node has been deployed for the first time into a target Environme
 
 #### Altering the Work Tables
 
-Every other change to a table goes through an internal clone, whether made individually or all together: columns (add, drop, rename, data type, nullability, comment, default), the table comment, `@clusterKey`, `@primaryKey`, node-level `@tag`, column-level `@tag`, or a rename / move of the node. The table is deep-cloned, the changes are made on the clone, and the clone is deep-cloned back over the table (the pattern the Databricks YAML node types use) — a failure leaves the live table untouched.
+Every other change to a table goes through an internal clone, whether made individually or all together: columns (add, drop, rename, data type, nullability, comment, default), the table comment, `@clusterKey`, `@primaryKey`, node-level `@tag`, column-level `@tag`, or a rename / move of the node. The table is deep-cloned, **every change is made on the clone**, and the clone is deep-cloned back over the table (the pattern the Databricks YAML node types use) — a failure leaves the live table untouched. Nothing is altered on the table after the replace.
 
-The following stages are executed, in this order (each one only when needed):
+The following stages are executed, in this order — each one only when that setting actually changed:
 
 | **Stage** | **Description** |
 |-----------|----------------|
@@ -199,26 +199,28 @@ The following stages are executed, in this order (each one only when needed):
 | **Clone Table** | Creates an internal working copy of the table (`<table>_COALESCE_INTERNAL_TABLE`) with `CREATE OR REPLACE TABLE … DEEP CLONE … TBLPROPERTIES(...)` |
 | **Drop Primary Key** | Drops the primary key on the clone when it changed (it blocks `DROP NOT NULL` and dropping its columns) |
 | **Drop Cluster By** | Removes the clustering on the clone when it changed (`CLUSTER BY NONE`), so its columns can be dropped or renamed |
+| **Enable Type Widening** | `SET TBLPROPERTIES ('delta.enableTypeWidening' = 'true')` on the clone, once, before the first data type change — Delta rejects even `INT` → `BIGINT` without it |
 | **Alter Column Data Type: \`\<column\>\`** | `ALTER COLUMN … TYPE <type>` — Databricks only allows widening changes (see the note below) |
-| **Alter Column: \`\<column\>\`** | One stage per change: `SET NOT NULL` / `DROP NOT NULL`, `COMMENT '…'`, `SET DEFAULT …` / `DROP DEFAULT` (old column names) |
+| **Alter Column: \`\<column\>\`** | One stage per change: `SET NOT NULL` / `DROP NOT NULL`, `SET DEFAULT …` / `DROP DEFAULT` (old column names) |
+| **Alter Column Comment: \`\<column\>\`** \| **Alter Column Comments** | Every changed column comment in one statement: `ALTER COLUMN \`a\` COMMENT '…', \`b\` COMMENT '…'` |
 | **Add Column** | Adds new columns, with their comments (`ADD COLUMNS (...)`) |
 | **Set Default: \<column\>** | Delta cannot add a column with a DEFAULT: the default is set after the add. Existing rows are not backfilled — they keep NULL |
 | **Rename Column** | Renames a column whose `@id` is unchanged (`RENAME COLUMN`) |
 | **Delete Column** | Drops removed columns (`DROP COLUMNS (...)`) |
+| **Alter Table Comment** | `COMMENT ON TABLE` on the clone — the description (NULL when it was removed) |
+| **Alter Cluster By** | `ALTER TABLE … CLUSTER BY (...)` on the clone with the new clustering (a removed clustering is handled by **Drop Cluster By**) |
+| **Add Primary Key** | `ADD PRIMARY KEY (...)` on the clone with the new key |
+| **Unset Tags** / **Set Tags** | Node-level tags on the clone: removed keys unset, new / changed keys set |
+| **Unset Tags: \`\<column\>\`** / **Set Tags: \`\<column\>\`** | Column-level tags on the clone, per column (matched by `@id`, by their new name) |
 | **Replace Table using Clone** | Deep-clones the altered clone back over the table (`CREATE OR REPLACE TABLE … DEEP CLONE …`) — or to the new name when the table is renamed or moved |
 | **Drop Current Table - \<name\>** | Drops the old table after a rename or move |
-| **Alter Table Comment** | `COMMENT ON TABLE` — the description (NULL when it was removed) |
-| **Alter Cluster By** | `ALTER TABLE … CLUSTER BY (...)` with the node's clustering (or `CLUSTER BY NONE` when it was removed) |
-| **Drop Primary Key** / **Add Primary Key** | `DROP PRIMARY KEY IF EXISTS`, then `ADD CONSTRAINT \`pk_<node>\` PRIMARY KEY (...)` on the table |
-| **Unset Tags** / **Set Tags** | Node-level tags: removed keys unset, every tag set |
-| **Unset Tags: \`\<column\>\`** / **Set Tags: \`\<column\>\`** | Column-level tags, per column (matched by `@id`, by their new name) |
-| **Delete Table** | Last stage — drops the internal clone once the table is replaced and its options are set |
+| **Delete Table** | Last stage — drops the internal clone once the table is replaced |
 
-A deep clone does not reliably carry the table comment, Unity Catalog constraints or tags, so after **Replace Table using Clone** the comment, clustering, primary key and every node and column tag are applied again in full.
+A deep clone carries the table comment, column comments, NOT NULL, clustering, the primary key, `TBLPROPERTIES` and every node and column tag (tested on Databricks), so nothing is applied again after **Replace Table using Clone**.
 
 > **Note:** Work columns have no `@id`, so a column's name is its id: renaming a column drops it and adds a new one, which loses its data.
 
-> **Note:** Databricks column names are case-insensitive — see [Column Name Case](#known-limitations). A case-only change (e.g. `N_NAME` → `n_Name`) is not treated as a rename, drop or add.
+> **Note:** Databricks column names are case-insensitive — see [Column Name Case](#known-limitations). A case-only change (e.g. `N_NAME` → `n_Name`) is not treated as a rename, drop or add: Databricks cannot rename a column to a different case only, so the table keeps the case the column was created with, while the column property in Coalesce shows the new case.
 
 > **Note:** Databricks only changes a column's type in place when the change widens it (e.g. `INT` → `BIGINT`, `FLOAT` → `DOUBLE`, a higher `DECIMAL` precision) and type widening is enabled on the table. Any other change fails on the clone with Databricks' error, leaving the live table untouched.
 
@@ -241,10 +243,14 @@ This happens when:
 
 | **Stage** | **Description** |
 |-----------|----------------|
-| **Create Work View** | The view definition changed (columns, transforms, joins, column comments, view comment): `CREATE OR REPLACE VIEW` with the new definition, then **Set Tags** |
+| **Rename View** | The view is renamed or moved to another schema in the same catalog: `ALTER VIEW … RENAME TO …`. The view keeps its comments, tags and grants |
+| **Create Work View** | The view definition changed (columns, transforms, joins, column comments): `CREATE OR REPLACE VIEW` with the new definition, then **Set Tags**. `ALTER VIEW … AS` is not used — it drops the column comments |
+| **Alter View Comment** | Only the view comment changed: `COMMENT ON TABLE … IS '…'` (NULL when removed) — `ALTER VIEW` cannot set a comment |
 | **Unset Tags** / **Set Tags** | Only the view's node-level tags changed: removed keys are unset and changed keys set |
-| **Drop Current view - \<name\>** + **Create Work View** | The view is renamed or moved: the old view is dropped and the new one created |
+| **Drop Current view - \<name\>** + **Create Work View** | The view is moved to another catalog (a rename cannot change the catalog): the old view is dropped and the new one created |
 | **Metadata Update-Default** | Only tests or run settings changed (`@tests`, column tests, `@disableTests`, `@writeMode`, …) — the view is not recreated or altered |
+
+A rename runs first, so a rename combined with another change runs **Rename View** followed by that change's stage (e.g. **Rename View** → **Alter View Comment**). Views have no data, so they never go through the clone.
 
 ### Removing a Work Node
 
@@ -832,7 +838,7 @@ Annotations shared by Work, Dimension and Fact, described once. Where a node typ
 * **Prerequisite:** the deploying user needs the `APPLY TAG` privilege on the object; governed tags may restrict which values can be assigned.
 * An object or column holds **one value per tag key**. When the same key is applied more than once, the **last** `@tag` for that key is applied, the earlier ones are ignored, and the non-failing **Warning: Duplicate Tags Found** lists each repeated key with the value applied. The deployment continues.
 * Tags are never written inside `CREATE TABLE`: Coalesce validates the create statement with `EXPLAIN`, which does not accept a column `WITH TAGS` clause. They are always applied with `ALTER … SET TAGS` in their own stages.
-* A tag change on a table goes through the clone like any other table change; after **Replace Table using Clone** every node and column tag is set again — see [Altering the Work Tables](#altering-the-work-tables). On a view, only the changed tags are unset / set.
+* A tag change on a table goes through the clone like any other table change: only the changed tags are unset / set on the clone, and **Replace Table using Clone** carries them to the table — see [Altering the Work Tables](#altering-the-work-tables). On a view, only the changed tags are unset / set on the view.
 * Column-level `@tag` applies to **tables only** — on a view it raises the non-failing **Warning: Column Tags Ignored** and is not applied. Use a node-level `@tag` to tag the view.
 
 **Example:**
@@ -1048,9 +1054,9 @@ Marks a column as part of the table's liquid clustering key (`CLUSTER BY`), in t
 
 Marks a column as part of the table's primary key, at the given position (lowest first). Mark every key column to build a composite key.
 
-* Created as ``CONSTRAINT `pk_<node name>` PRIMARY KEY (...)``. Primary key columns are always created **NOT NULL** — Databricks requires it.
+* Created as an unnamed ``PRIMARY KEY (...)``; Databricks names it `<table>_pk`. (A deep clone renames a key to `<table>_pk` anyway, so a custom name would not survive a redeploy.) Primary key columns are always created **NOT NULL** — Databricks requires it.
 * Databricks primary keys are **informational** (Unity Catalog) and **never enforced** — duplicates are still accepted. Pair the key with `@uniqueness` / `@not_null` tests to check it.
-* A key change drops the old key on the clone (so its columns can lose NOT NULL), then **Drop Primary Key** / **Add Primary Key** set the new one on the table.
+* A key change runs on the clone: **Drop Primary Key** drops the old key (so its columns can lose NOT NULL), then **Add Primary Key** adds the new one. An unchanged key is left alone — the deep clone carries it over.
 * A foreign key on another table that references this key blocks **Drop Primary Key**.
 * **Note:** Ignored on Views.
 
@@ -1293,6 +1299,7 @@ Converting an existing YAML (`.yml`) node to a SQL (`.sql`) node, or vice versa,
 * **Column Name Case**:  
 Databricks column names are **case-insensitive**: backticks only quote an identifier (for reserved words or special characters) — they do not make it case-sensitive. So `n_Name` and `N_NAME` are the same column, and a table cannot hold both. As a result:
   * a **case-only column change** (e.g. `N_NAME` → `n_Name`) is not treated as a rename, drop or add on redeploy — columns are matched by name (and `@id`) ignoring case;
+  * **renaming a column to a different case only is not supported in Databricks** — the table keeps the case the column was created with, while the column property in Coalesce shows the new case. To change the case in Databricks, recreate the table;
   * a **case-only change in a partition, cluster or primary key column** is no change either — they are compared ignoring case, so the table is not recreated and the key is not dropped and re-added.
 
 * **Partition or Identity Changes Recreate the Table**:  
@@ -1308,7 +1315,7 @@ Making an existing column NOT NULL runs `SET NOT NULL` on the clone, which fails
 Delta cannot add a column with a DEFAULT, so the default is set after the add (**Set Default**). Existing rows keep NULL in the new column; only rows inserted from then on get the default.
 
 * **Every Table Change Goes Through a Deep Clone**:  
-Any table change on redeploy — even only a tag, comment, clustering or primary key change — deep-clones the table, alters the clone and deep-clones it back. This copies the table's data twice, so large tables take longer to redeploy. A deep clone does not reliably carry the table comment, Unity Catalog constraints or tags, so they are all applied again after **Replace Table using Clone**.
+Any table change on redeploy — even only a tag, comment, clustering or primary key change — deep-clones the table, alters the clone and deep-clones it back. This copies the table's data twice, so large tables take longer to redeploy. Only the settings that changed are altered on the clone; the deep clone carries everything else (comments, clustering, primary key, tags) over.
 
 * **Primary Keys Are Informational**:  
 Databricks never enforces a primary key — duplicates are accepted. A foreign key on another table that references the key blocks **Drop Primary Key** on redeploy; drop the foreign key first.
@@ -1886,7 +1893,7 @@ CREATE OR REPLACE TABLE `<CATALOG>`.`<SCHEMA>`.`WRK_NATION` (
     `N_NAME` STRING COMMENT 'Nation name',
     `N_REGIONKEY` BIGINT NOT NULL COMMENT 'Region key',
     `N_COMMENT` STRING DEFAULT 'NA' COMMENT 'Free-text comment, defaults to NA',
-    CONSTRAINT `pk_WRK_NATION` PRIMARY KEY (`N_NATIONKEY`, `N_REGIONKEY`)
+    PRIMARY KEY (`N_NATIONKEY`, `N_REGIONKEY`)
 )
 CLUSTER BY (`N_NATIONKEY`, `N_NAME`)
 COMMENT 'Nation table with every table option'
