@@ -148,13 +148,10 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
 
             {%- endset %}
 
-            {# Clone Table -> alters -> Replace Table using Clone (clone deep-cloned back over the table) #}
+            {# Clone Table -> alters and changed table options (comment, clustering, primary key, tags) on the clone -> Replace Table using Clone #}
             {{ alter_clone_swap_sql(alterSql) }}
 
-            {# Table options on the table: comment, clustering, primary key, tags (all tags re-set after Replace Table using Clone) #}
-            {{ alter_table_options_sql() }}
-
-            {# Delete Table (the clone): last stage, once the table is replaced and its options are set #}
+            {# Delete Table (the clone): last stage, once the table is replaced #}
             {{ alter_delete_clone_sql() }}
 
             {# Nothing above altered the table: record a metadata-only change #}
