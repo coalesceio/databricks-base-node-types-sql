@@ -2,12 +2,11 @@
 @nodeType("SQLFact")
 @description("tag - node-level tags on the table and a column-level tag on email")
 @mergeStrategy("changeTracking")
-@tag("cost_center", "finance")
-@tag("env", "dev")
+@tag("PII1", "NO")
 SELECT
     `client_id`                          AS `client_id`          @id("76badf") @isBusinessKey,
     `client_name`                        AS `client_name`        @id("a26e92"),
-    `email`                              AS `email`              @id("355062") @tag("pii", "email"),
+    `email`                              AS `email`              @id("355062") @tag("pii", "yes"),
     `region`                             AS `region`             @id("465684"),
     `update_time`                        AS `update_time`        @id("787e7f"),
     CAST(CURRENT_TIMESTAMP AS TIMESTAMP) AS `SYSTEM_CREATE_DATE` @id("7718b3") @isSystemCreateDate,
