@@ -259,6 +259,8 @@ Any other change made together with one of these is part of the new table. Datab
 
 A rename runs first, so a rename combined with another change runs **Rename View** followed by that change's stage (e.g. **Rename View** → **Alter View Comment**). Views have no data, so they never go through the clone.
 
+`@partitionBy`, `@clusterKey`, `@primaryKey`, `@notNull` (NOT NULL constraint), `@defaultValue` and column-level `@tag` do not apply to views — they are ignored, and adding, changing or removing them never alters or recreates the view.
+
 ### Removing a Work Node
 
 If a Work Node is deleted from a SQL Workspace, that SQL Workspace is committed to Git and that commit deployed to a higher-level Environment, then the Work table or view in the target Environment will be dropped:
@@ -567,7 +569,7 @@ A Dimension Node of materialization type view is a plain `CREATE OR REPLACE VIEW
 * None of the Dimension validation checks run — `@isBusinessKey`, system columns, `@id` and `@mergeStrategy` aren't required or checked.
 * There is no merge; the run shows **Load Skipped for View**. `@mergeStrategy`, `@writeMode`, `@zeroKey`, `@preSQL`, `@postSQL` and the tracking annotations are ignored.
 * Every column, system columns included, is selected exactly as the SELECT writes it (e.g. `CAST(0 AS BIGINT)` for the surrogate key, `CURRENT_TIMESTAMP` for the create date).
-* The node-level `@tag` and the description apply to the view; `@partitionBy`, `@clusterKey`, `@primaryKey` and column-level `@tag` are ignored.
+* The node-level `@tag` and the description apply to the view; `@partitionBy`, `@clusterKey`, `@primaryKey`, `@notNull` (NOT NULL constraint), `@defaultValue` and column-level `@tag` are ignored.
 * Column-level data quality tests and node-level `@tests` still run.
 
 #### Dimension Load
@@ -764,7 +766,7 @@ A Fact Node of materialization type view is a plain `CREATE OR REPLACE VIEW` ove
 * None of the Fact validation checks run — `@isBusinessKey`, system columns, `@id` and `@mergeStrategy` aren't required or checked.
 * There is no load; the run shows **Load Skipped for View**. `@mergeStrategy`, `@writeMode`, `@preSQL`, `@postSQL` and `@lastModifiedTracking` are ignored.
 * Every column, system columns included, is selected exactly as the SELECT writes it.
-* The node-level `@tag` and the description apply to the view; `@partitionBy`, `@clusterKey`, `@primaryKey` and column-level `@tag` are ignored.
+* The node-level `@tag` and the description apply to the view; `@partitionBy`, `@clusterKey`, `@primaryKey`, `@notNull` (NOT NULL constraint), `@defaultValue` and column-level `@tag` are ignored.
 * Column-level data quality tests and node-level `@tests` still run.
 
 #### Fact Load

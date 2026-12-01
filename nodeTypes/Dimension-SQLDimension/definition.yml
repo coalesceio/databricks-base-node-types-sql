@@ -245,7 +245,7 @@ metadata:
                   (lowest first), e.g. clusterKey(1).
                 • Databricks allows at most 4 clustering columns.
                 • Cannot be combined with @partitionBy — Databricks rejects a table that is both partitioned and clustered.
-                • On redeployment, clustering changes are applied in place (ALTER TABLE ... CLUSTER BY); existing data is reclustered by OPTIMIZE.
+                • On redeployment, a clustering change is applied through the clone (ALTER TABLE ... CLUSTER BY on the clone, then Replace Table using Clone); existing data is reclustered by OPTIMIZE.
                 • Ignored on views.
               parameters:
                 - name: position
