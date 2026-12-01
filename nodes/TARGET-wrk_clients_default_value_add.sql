@@ -4,6 +4,6 @@ SELECT
      `client_id` AS `client_id`,
      `client_name` AS `client_name`,
      `email` AS `email`,
-     `region` AS `region`,
+     `region` AS `region` @defaultValue("'NA'"),
      `update_time` AS `update_time`
 FROM {{ ref('SRC', 'clients') }} `clients`

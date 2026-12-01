@@ -5,6 +5,6 @@ SELECT
      `client_id` AS `client_id`,
      `client_name` AS `client_name`,
      `email` AS `email`,
-     `region` AS `region` @clusterKey(1),
+     `region` AS `region` @partitionBy,
      `update_time` AS `update_time`
 FROM {{ ref('SRC', 'clients') }} `clients`

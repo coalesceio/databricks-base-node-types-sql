@@ -1,5 +1,7 @@
-@id("9ca1c024-c486-4b75-8c48-1ab405c2fe06")
+@id("35eac7fd-42af-4954-999f-ee222de22faf")
 @nodeType("SQLWork")
+@description("Rename with comment and tag test - changed")
+@tag("env", "prod")
 SELECT
      `client_id` AS `client_id`,
      `client_name` AS `client_name`,
