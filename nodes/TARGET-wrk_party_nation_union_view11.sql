@@ -36,8 +36,8 @@ WITH `ALL_NATIONS` AS (
     FROM {{ ref('SRC2', 'supplier') }}
 )
 SELECT
-    CAST(`p`.`party_type` AS STRING)                                         AS `party_type`      @id("2dc7b7") @not_null @accepted_values("'CUSTOMER'") @accepted_values("'SUPPLIER'"),
-    `p`.`party_key`                                                          AS `party_key`       @id("8071eb") @not_null,
+    CAST(`p`.`party_type` AS STRING)                                         AS `party_type1`      @id("2dc7b7") @not_null @accepted_values("'CUSTOMER'") @accepted_values("'SUPPLIER'"),
+    `p`.`party_key`                                                          AS `party_key`       @id("8071eb") @not_null @description("new"),
     CAST(COALESCE(NULLIF(TRIM(`p`.`party_name`), ''), 'UNKNOWN') AS STRING)  AS `party_name`      @id("cccfc5") @tag("PII12", "YES")
 ,
     CAST(`p`.`party_phone` AS STRING)                                        AS `party_phone`     @id("2fc3eb"),
