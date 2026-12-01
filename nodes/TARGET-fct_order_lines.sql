@@ -8,7 +8,7 @@ SELECT
     `dim_part`.`dim_part_KEY`               AS `dim_part_KEY`       @id("cb0b37"),
     `dim_supplier`.`dim_supplier_KEY`       AS `dim_supplier_KEY`   @id("404167"),
     `wrk_order_lines`.`o_custkey`           AS `o_custkey`          @id("0b13e1"),
-    `wrk_order_lines`.`o_orderdate`         AS `o_orderdate`        @id("7ac748") @description("orderdate"),
+    `wrk_order_lines`.`o_orderdate1`         AS `o_orderdate`        @id("7ac748") @description("orderdate"),
     `wrk_order_lines`.`o_orderstatus`       AS `o_orderstatus`      @id("fb9b9b"),
     `wrk_order_lines`.`l_shipdate`          AS `l_shipdate`         @id("4dbe06"),
     `wrk_order_lines`.`l_quantity`          AS `l_quantity`         @id("c9cdc2"),

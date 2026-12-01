@@ -9,7 +9,7 @@ SELECT
     `orders`.`o_custkey`                                                            AS `o_custkey`      @id("102780") @description("Customer key of the customer who placed the order"),
     `lineitem`.`l_partkey`                                                          AS `l_partkey`      @id("182ad8") @description("Part key of the item ordered on this line") @not_null,
     `lineitem`.`l_suppkey`                                                          AS `l_suppkey`      @id("7e6613") @description("Supplier key of the supplier fulfilling this line") @not_null,
-    `orders`.`o_orderdate`                                                          AS `o_orderdate`    @id("4314c3") @description("Date the order was placed"),
+    `orders`.`o_orderdate`                                                          AS `o_orderdate1`    @id("4314c3") @description("Date the order was placed"),
     `orders`.`o_orderstatus`                                                        AS `o_orderstatus`  @id("2cc865") @description("Order status code (F = fulfilled, O = open, P = partially fulfilled)"),
     `lineitem`.`l_shipdate`                                                         AS `l_shipdate`     @id("182196") @description("Date the line item was shipped"),
     `lineitem`.`l_quantity`                                                         AS `l_quantity`     @id("727693") @description("Quantity of the part ordered on this line"),
