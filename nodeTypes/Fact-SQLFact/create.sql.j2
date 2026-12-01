@@ -76,6 +76,9 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
         {# Validate: partition on the node or on columns (not both), not combined with clustering, at most 4 cluster columns #}
         {{ validate_partition_cluster() }}
 
+        {# Column defaults are not supported: @defaultValue is ignored, with a warning #}
+        {{ default_value_warning_sql() }}
+
         {# Drop the current object if it was another type #}
         {{ object_drop_sql() }}
 
@@ -118,7 +121,6 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
             (
                 {%- for col in columns %}
                     `{{ col.name }}` {{ col.dataType }}
-                    {%- if col.defaultValue %} DEFAULT {{ col.defaultValue }} {%- endif %}
                     {%- if col.nullable == false or col.name in nsConfigVariables.primaryKeyColumns %} NOT NULL {%- endif %}
                     {%- if col.description | trim | length > 0 %} COMMENT '{{ sql_string(col.description | trim) }}' {%- endif %}
                     {%- if not loop.last or nsConfigVariables.primaryKey | length > 0 -%}, {%- endif %}
@@ -143,10 +145,10 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
             {# Every alter runs on the clone (nsNodeVariables.alterObjectNameFullPath) #}
             {%- set alterSql %}
 
-                {# Alter Column: data type, nullability, comment, default (old column names) #}
+                {# Alter Column: data type, nullability, comment (old column names) #}
                 {{ alter_modify_columns_sql() }}
 
-                {# Add Column (default set after the add; existing rows are not backfilled) #}
+                {# Add Column #}
                 {{ alter_add_columns_sql() }}
 
                 {# Rename Column (matched by @id) #}
@@ -157,7 +159,7 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
 
             {%- endset %}
 
-            {# Clone Table -> alters and changed table options (comment, clustering, primary key, tags) on the clone -> Replace Table using Clone #}
+            {# Rename Table -> Clone Table -> column / clustering / primary key changes on the clone -> Replace Table using Clone -> changed comment and tags on the live table #}
             {{ alter_clone_swap_sql(alterSql) }}
 
             {# Delete Table (the clone): last stage, once the table is replaced #}

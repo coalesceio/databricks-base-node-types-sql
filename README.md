@@ -127,7 +127,7 @@ The Work Node type has three configuration groups:
 |---|---|
 | `@notNull` ***(reserved)*** | Marks column as NOT NULL.<br/>**Note:** Ignored on Views.<br/>Example: `@notNull` |
 | `@description(<text>)` ***(reserved)*** | Adds a column `COMMENT`.<br/>Example: `@description("timestamp column")` |
-| [`@defaultValue(<value>)`](#defaultvalue) ***(reserved)*** | Adds a column DEFAULT. |
+| [`@defaultValue(<value>)`](#defaultvalue) ***(reserved)*** | Not supported — ignored, with a warning. |
 | [`@partitionBy(position?)`](#partitionby) | Adds this column to the table's `PARTITIONED BY` list, in the order given by the optional **position** (lowest first). |
 | [`@clusterKey(position)`](#clusterkey) | Marks a column as part of the table's liquid clustering key (`CLUSTER BY`), in the order given by **position** (lowest first). |
 | [`@primaryKey(position)`](#primarykey) | Marks a column as part of the table's (informational) primary key. |
@@ -181,7 +181,7 @@ When deployed for the first time into an Environment, the Work Node executes the
 
 #### Work Redeployment
 
-After the Work Node has been deployed for the first time into a target Environment, subsequent deployments either alter the existing table through a clone, recreate it, or only record a metadata update when nothing in the object changed (for example tests, `@writeMode`, `@preSQL`/`@postSQL`, or a transform or join on a table):
+After the Work Node has been deployed for the first time into a target Environment, subsequent deployments either alter the existing table (renaming it, altering it through a clone, or altering it in place), recreate it, or only record a metadata update when nothing in the object changed (for example tests, `@writeMode`, `@preSQL`/`@postSQL`, or a transform or join on a table):
 
 | **Stage** | **Description** |
 |-----------|----------------|
@@ -189,34 +189,39 @@ After the Work Node has been deployed for the first time into a target Environme
 
 #### Altering the Work Tables
 
-Every other change to a table goes through an internal clone, whether made individually or all together: columns (add, drop, rename, data type, nullability, comment, default), the table comment, `@clusterKey`, `@primaryKey`, node-level `@tag`, column-level `@tag`, or a rename / move of the node. The table is deep-cloned, **every change is made on the clone**, and the clone is deep-cloned back over the table (the pattern the Databricks YAML node types use) — a failure leaves the live table untouched. Nothing is altered on the table after the replace.
+Every other change alters the existing table, made individually or all together. **Only what changed is altered** — a deep clone and a rename both keep everything else (comments, NOT NULL, clustering, primary key, tags):
 
-The following stages are executed, in this order — each one only when that setting actually changed:
+1. **Rename** — a rename, or a move to another schema in the same catalog, renames the table first (`ALTER TABLE … RENAME TO`), keeping its data, grants and history. Every other change is then made on the renamed table.
+2. **Clone** — a column change (add, drop, rename, data type, nullability, column comment), a `@clusterKey` or `@primaryKey` change, or a move to another catalog goes through an internal clone: the table is deep-cloned, the changes are made on the clone, and the clone is deep-cloned back over the table (the pattern the Databricks YAML node types use) — a failure leaves the live table untouched.
+3. **Live table** — a changed table comment, node-level `@tag` or column-level `@tag` is set on the live table (after the clone is copied back, when there is one). A change of only these does not clone the table.
+
+The following stages are executed, in this order — each one only when needed:
 
 | **Stage** | **Description** |
 |-----------|----------------|
 | **Warning: NOT NULL Not Applied** | Non-failing message when a NOT NULL (or primary key) column is **added** — its existing rows have no value, so Databricks cannot make it NOT NULL. Backfill and redeploy, or recreate the table |
+| **Warning: Default Value Ignored** | Non-failing message when a column has a `@defaultValue` — column defaults are not supported. See [`@defaultValue`](#defaultvalue) |
+| **Rename Table** | `ALTER TABLE <old> RENAME TO <new>` — the table was renamed or moved to another schema in the same catalog |
 | **Clone Table** | Creates an internal working copy of the table (`<table>_COALESCE_INTERNAL_TABLE`) with `CREATE OR REPLACE TABLE … DEEP CLONE … TBLPROPERTIES(...)` |
 | **Drop Primary Key** | Drops the primary key on the clone when it changed (it blocks `DROP NOT NULL` and dropping its columns) |
 | **Drop Cluster By** | Removes the clustering on the clone when it changed (`CLUSTER BY NONE`), so its columns can be dropped or renamed |
 | **Enable Type Widening** | `SET TBLPROPERTIES ('delta.enableTypeWidening' = 'true')` on the clone, once, before the first data type change — Delta rejects even `INT` → `BIGINT` without it |
 | **Alter Column Data Type: \`\<column\>\`** | `ALTER COLUMN … TYPE <type>` — Databricks only allows widening changes (see the note below) |
-| **Alter Column: \`\<column\>\`** | One stage per change: `SET NOT NULL` / `DROP NOT NULL`, `SET DEFAULT …` / `DROP DEFAULT` (old column names) |
+| **Alter Column: \`\<column\>\`** | One stage per change: `SET NOT NULL` / `DROP NOT NULL` (old column names) |
 | **Alter Column Comment: \`\<column\>\`** \| **Alter Column Comments** | Every changed column comment in one statement: `ALTER COLUMN \`a\` COMMENT '…', \`b\` COMMENT '…'` |
 | **Add Column** | Adds new columns, with their comments (`ADD COLUMNS (...)`) |
-| **Set Default: \<column\>** | Delta cannot add a column with a DEFAULT: the default is set after the add. Existing rows are not backfilled — they keep NULL |
 | **Rename Column** | Renames a column whose `@id` is unchanged (`RENAME COLUMN`) |
 | **Delete Column** | Drops removed columns (`DROP COLUMNS (...)`) |
-| **Alter Table Comment** | `COMMENT ON TABLE` on the clone — the description (NULL when it was removed) |
 | **Alter Cluster By** | `ALTER TABLE … CLUSTER BY (...)` on the clone with the new clustering (a removed clustering is handled by **Drop Cluster By**) |
 | **Add Primary Key** | `ADD PRIMARY KEY (...)` on the clone with the new key |
-| **Unset Tags** / **Set Tags** | Node-level tags on the clone: removed keys unset, new / changed keys set |
-| **Unset Tags: \`\<column\>\`** / **Set Tags: \`\<column\>\`** | Column-level tags on the clone, per column (matched by `@id`, by their new name) |
-| **Replace Table using Clone** | Deep-clones the altered clone back over the table (`CREATE OR REPLACE TABLE … DEEP CLONE …`) — or to the new name when the table is renamed or moved |
-| **Drop Current Table - \<name\>** | Drops the old table after a rename or move |
+| **Replace Table using Clone** | Deep-clones the altered clone back over the table (`CREATE OR REPLACE TABLE … DEEP CLONE …`) — or into the new catalog when the table is moved to another catalog |
+| **Drop Current Table - \<name\>** | Drops the old table after a move to another catalog |
+| **Alter Table Comment** | `COMMENT ON TABLE` on the live table — the description (NULL when it was removed) |
+| **Unset Tags** / **Set Tags** | Node-level tags on the live table: removed keys unset, new / changed keys set |
+| **Unset Tags: \`\<column\>\`** / **Set Tags: \`\<column\>\`** | Column-level tags on the live table, per column (matched by `@id`, by their new name) |
 | **Delete Table** | Last stage — drops the internal clone once the table is replaced |
 
-A deep clone carries the table comment, column comments, NOT NULL, clustering, the primary key, `TBLPROPERTIES` and every node and column tag (tested on Databricks), so nothing is applied again after **Replace Table using Clone**.
+For example, a rename together with a new column and a changed tag runs **Rename Table** → **Clone Table** → **Add Column** → **Replace Table using Clone** → **Set Tags** → **Delete Table**.
 
 > **Note:** Work columns have no `@id`, so a column's name is its id: renaming a column drops it and adds a new one, which loses its data.
 
@@ -237,7 +242,9 @@ This happens when:
 * the materialization type changes (table ↔ view),
 * a partition column (`@partitionBy`) is added, removed or changed.
 
-> **Note:** A clustering change does **not** recreate the table — liquid clustering is altered in place (existing data is reclustered by `OPTIMIZE`). A move to another catalog or schema goes through the clone (**Replace Table using Clone** into the new location, then **Drop Current Table**), so the data is kept.
+Any other change made together with one of these is part of the new table. Databricks cannot switch a clustered table to partitioning, so removing `@clusterKey` and adding `@partitionBy` in one redeploy also recreates the table.
+
+> **Note:** A clustering change does **not** recreate the table — liquid clustering is altered through the clone (existing data is reclustered by `OPTIMIZE`). A rename or a move within the catalog is a **Rename Table**; a move to another catalog goes through the clone (**Replace Table using Clone** into the new location, then **Drop Current Table**), so the data is kept.
 
 #### Altering and Recreating the Work Views
 
@@ -308,7 +315,7 @@ The Dimension Node type has three configuration groups:
 | [`@id("<value>")`](#id-column) | Stable column ID for lineage tracking. |
 | `@notNull` ***(reserved)*** | Marks column as NOT NULL.<br/>**Note:** Ignored on Views.<br/>Example: `@notNull` |
 | `@description(<text>)` ***(reserved)*** | Adds a column `COMMENT`.<br/>Example: `@description("timestamp column")` |
-| [`@defaultValue(<value>)`](#defaultvalue) ***(reserved)*** | Adds a column DEFAULT. |
+| [`@defaultValue(<value>)`](#defaultvalue) ***(reserved)*** | Not supported — ignored, with a warning. |
 | [`@partitionBy(position?)`](#partitionby) | Adds this column to the table's `PARTITIONED BY` list, in the order given by the optional **position** (lowest first). |
 | [`@clusterKey(position)`](#clusterkey) | Marks a column as part of the table's liquid clustering key (`CLUSTER BY`), in the order given by **position** (lowest first). |
 | [`@primaryKey(position)`](#primarykey) | Marks a column as part of the table's (informational) primary key. |
@@ -636,7 +643,7 @@ The Fact Node type has three configuration groups:
 | [`@id("<value>")`](#id-column) | Stable column ID for lineage tracking. |
 | `@notNull` ***(reserved)*** | Marks column as NOT NULL.<br/>**Note:** Ignored on Views.<br/>Example: `@notNull` |
 | `@description(<text>)` ***(reserved)*** | Adds a column `COMMENT`.<br/>Example: `@description("timestamp column")` |
-| [`@defaultValue(<value>)`](#defaultvalue) ***(reserved)*** | Adds a column DEFAULT. |
+| [`@defaultValue(<value>)`](#defaultvalue) ***(reserved)*** | Not supported — ignored, with a warning. |
 | [`@partitionBy(position?)`](#partitionby) | Adds this column to the table's `PARTITIONED BY` list, in the order given by the optional **position** (lowest first). |
 | [`@clusterKey(position)`](#clusterkey) | Marks a column as part of the table's liquid clustering key (`CLUSTER BY`), in the order given by **position** (lowest first). |
 | [`@primaryKey(position)`](#primarykey) | Marks a column as part of the table's (informational) primary key. |
@@ -838,7 +845,7 @@ Annotations shared by Work, Dimension and Fact, described once. Where a node typ
 * **Prerequisite:** the deploying user needs the `APPLY TAG` privilege on the object; governed tags may restrict which values can be assigned.
 * An object or column holds **one value per tag key**. When the same key is applied more than once, the **last** `@tag` for that key is applied, the earlier ones are ignored, and the non-failing **Warning: Duplicate Tags Found** lists each repeated key with the value applied. The deployment continues.
 * Tags are never written inside `CREATE TABLE`: Coalesce validates the create statement with `EXPLAIN`, which does not accept a column `WITH TAGS` clause. They are always applied with `ALTER … SET TAGS` in their own stages.
-* A tag change on a table goes through the clone like any other table change: only the changed tags are unset / set on the clone, and **Replace Table using Clone** carries them to the table — see [Altering the Work Tables](#altering-the-work-tables). On a view, only the changed tags are unset / set on the view.
+* On redeployment only the changed tags are unset / set, on the live table — a tag change alone does not clone the table; with other changes the tags are set after **Replace Table using Clone** — see [Altering the Work Tables](#altering-the-work-tables). On a view, only the changed tags are unset / set on the view.
 * Column-level `@tag` applies to **tables only** — on a view it raises the non-failing **Warning: Column Tags Ignored** and is not applied. Use a node-level `@tag` to tag the view.
 
 **Example:**
@@ -993,21 +1000,11 @@ Stable column ID for lineage tracking.
 
 `@defaultValue(<value>)` ***(reserved)***
 
-Adds a column DEFAULT.
+**Not supported.** Column defaults are not applied — not when the table is created, and not on redeployment.
 
-* Quote to match the column's data type — number: `@defaultValue("<num>")`, string: `@defaultValue("'<string>'")`, function: `@defaultValue("CURRENT_DATE()")`.
-* A table with a defaulted column is created with `'delta.feature.allowColumnDefaults' = 'supported'`.
-* A column added on redeploy gets its default afterwards (**Set Default**) — Delta cannot add a column with a DEFAULT. **Existing rows are not backfilled** — they keep NULL in the new column; the default applies to rows inserted from then on. Fill them yourself if needed (e.g. a one-off `@postSQL` UPDATE, or a reload with `@writeMode("truncateInsert")`).
-* Changing or removing the default of an existing column is applied on the clone (**Alter Column**: `SET DEFAULT` / `DROP DEFAULT`).
-* Not allowed on the Dimension surrogate key (an identity column) — see [`@isSurrogateKey`](#issurrogatekey-dimension).
+* A column with `@defaultValue` raises the non-failing **Warning: Default Value Ignored**, listing the columns, and the deployment continues.
+* On the Dimension surrogate key (an identity column) the warning is **Warning: Surrogate Key Default Ignored** — see [`@isSurrogateKey`](#issurrogatekey-dimension).
 * **Note:** Ignored on Views.
-
-**Example:**
-
-```sql
-@defaultValue("20")
-@defaultValue("'NA'")
-```
 
 ##### `@partitionBy`
 
@@ -1314,11 +1311,17 @@ A column's data type is changed on the clone with `ALTER COLUMN … TYPE`, which
 * **NOT NULL on an Existing Table**:  
 Making an existing column NOT NULL runs `SET NOT NULL` on the clone, which fails if the column already holds NULLs (the live table is left untouched). A column **added** on redeploy cannot be NOT NULL — its existing rows have no value — so the non-failing **Warning: NOT NULL Not Applied** is raised and the column stays nullable.
 
-* **Defaults on Added Columns**:  
-Delta cannot add a column with a DEFAULT, so the default is set after the add (**Set Default**). Existing rows keep NULL in the new column; only rows inserted from then on get the default.
+* **Column Defaults Not Supported**:  
+`@defaultValue` is never applied, on create or on redeploy — the non-failing **Warning: Default Value Ignored** is raised.
 
-* **Every Table Change Goes Through a Deep Clone**:  
-Any table change on redeploy — even only a tag, comment, clustering or primary key change — deep-clones the table, alters the clone and deep-clones it back. This copies the table's data twice, so large tables take longer to redeploy. Only the settings that changed are altered on the clone; the deep clone carries everything else (comments, clustering, primary key, tags) over.
+* **Column, Clustering and Primary Key Changes Go Through a Deep Clone**:  
+A column, `@clusterKey` or `@primaryKey` change on redeploy deep-clones the table, alters the clone and deep-clones it back. This copies the table's data twice, so large tables take longer to redeploy. A rename (`RENAME TO`) and a change of only the table comment or tags are made directly on the live table, without a clone.
+
+* **Rename Followed by a Failed Alter**:  
+A rename runs first. If a later alter in the same deployment fails, the table already has its new name while Coalesce still records the old one, so the next deployment cannot find the table to rename it. Rename the table back by hand (`ALTER TABLE <new> RENAME TO <old>`) and deploy again.
+
+* **Clustered Table to Partitioning**:  
+Databricks cannot switch a clustered table to partitioning, so removing `@clusterKey` and adding `@partitionBy` together drops and recreates the table (**Drop Current table** → **Create**). Its existing data is lost and is reloaded by the next run.
 
 * **Primary Keys Are Informational**:  
 Databricks never enforces a primary key — duplicates are accepted. A foreign key on another table that references the key blocks **Drop Primary Key** on redeploy; drop the foreign key first.
@@ -1395,7 +1398,7 @@ Common ways to use the SQL nodes. The SQL patterns under Work Examples (CTEs, wi
 SELECT
     `N_NATIONKEY`                             AS `N_NATIONKEY`         @not_null @uniqueness @min_value(0) @max_value(100) @accepted_values("1, 2, 3") @inHash("GH_COL1", 2),
     `N_NAME`                                  AS `N_NAME`              @not_null @empty @accepted_values("'ALGERIA', 'ARGENTINA'") @inHash("GH_COL1", 1),
-    `N_REGIONKEY`                             AS `N_REGIONKEY`         @min_max(0, 4) @notNull @defaultValue("20"),
+    `N_REGIONKEY`                             AS `N_REGIONKEY`         @min_max(0, 4) @notNull,
     `N_COMMENT`                               AS `N_COMMENT`           @rejected_values("'NA'"),
     `LAST_MODIFIED`                           AS `L_M_1`               @freshness(7, "DAY") @relative_time("<", "L_M_2") @description("timestamp column"),
     `LAST_MODIFIED`                           AS `L_M_2`,
@@ -1883,7 +1886,7 @@ SELECT
     `n_NationKey`                                AS `N_NATIONKEY`  @notNull @primaryKey(1) @clusterKey(1) @description("Nation key"),
     `n_Name`                                     AS `N_NAME`       @clusterKey(2) @description("Nation name") @tag("pii", "name"),
     CAST(COALESCE(`n_RegionKey`, -1) AS BIGINT)  AS `N_REGIONKEY`  @primaryKey(2) @description("Region key"),
-    `n_Comment`                                  AS `N_COMMENT`    @defaultValue("'NA'") @description("Free-text comment, defaults to NA")
+    `n_Comment`                                  AS `N_COMMENT`    @description("Free-text comment")
 FROM {{ ref('SRC', 'Nation_Test_CamelCase') }} `Nation_Test_CamelCase`
 ```
 
@@ -1895,12 +1898,12 @@ CREATE OR REPLACE TABLE `<CATALOG>`.`<SCHEMA>`.`WRK_NATION` (
     `N_NATIONKEY` BIGINT NOT NULL COMMENT 'Nation key',
     `N_NAME` STRING COMMENT 'Nation name',
     `N_REGIONKEY` BIGINT NOT NULL COMMENT 'Region key',
-    `N_COMMENT` STRING DEFAULT 'NA' COMMENT 'Free-text comment, defaults to NA',
+    `N_COMMENT` STRING COMMENT 'Free-text comment',
     PRIMARY KEY (`N_NATIONKEY`, `N_REGIONKEY`)
 )
 CLUSTER BY (`N_NATIONKEY`, `N_NAME`)
 COMMENT 'Nation table with every table option'
-TBLPROPERTIES('delta.columnMapping.mode' = 'name', 'delta.feature.allowColumnDefaults' = 'supported')
+TBLPROPERTIES('delta.columnMapping.mode' = 'name')
 
 -- Set Tags
 ALTER TABLE `<CATALOG>`.`<SCHEMA>`.`WRK_NATION` SET TAGS ('env' = 'dev', 'cost_center' = 'finance')
@@ -1910,8 +1913,7 @@ ALTER TABLE `<CATALOG>`.`<SCHEMA>`.`WRK_NATION` ALTER COLUMN `N_NAME` SET TAGS (
 ```
 
 * `N_REGIONKEY` is part of the primary key, so it is created NOT NULL even without `@notNull`. A NOT NULL column whose source can hold NULLs fails the load — `COALESCE` it, as `N_REGIONKEY` does here.
-* The column default adds the `allowColumnDefaults` table feature.
-* On a later deployment, any change to a column, the comment, the clustering, the primary key or a tag goes through the clone (**Clone Table** … **Replace Table using Clone** … **Delete Table**); a partition change recreates the table — see [Altering the Work Tables](#altering-the-work-tables).
+* On a later deployment, a column, clustering or primary key change goes through the clone (**Clone Table** … **Replace Table using Clone** … **Delete Table**); a comment or tag change is set on the live table; a rename is a **Rename Table**; a partition change recreates the table — see [Altering the Work Tables](#altering-the-work-tables).
 
 ---
 

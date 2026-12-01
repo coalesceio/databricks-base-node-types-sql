@@ -97,6 +97,17 @@ macroString: |-
                                              and nsNodeVariables.desiredMatType == 'view'
                                              and nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath
                                              and (currentCatalog | string | lower) == (desiredCatalog | string | lower) -%}
+      {#- A table renamed or moved within its catalog is renamed first with ALTER TABLE ... RENAME TO (keeps its
+          data, comments, primary key, tags, grants and history); any other change then goes through a clone
+          of the renamed table. A move to another catalog is cloned into the new location instead. #}
+      {%- set nsNodeVariables.tableRenamed = nsNodeVariables.currentMatType == 'table'
+                                              and nsNodeVariables.desiredMatType == 'table'
+                                              and nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath
+                                              and (currentCatalog | string | lower) == (desiredCatalog | string | lower) -%}
+      {%- if nsNodeVariables.tableRenamed -%}
+        {%- set nsNodeVariables.cloneObjectNameFullPath = ref_no_link(desiredState.node.location.name, desiredState.node.name ~ '_COALESCE_INTERNAL_TABLE') -%}
+        {%- set nsNodeVariables.alterObjectNameFullPath = nsNodeVariables.cloneObjectNameFullPath -%}
+      {%- endif -%}
     {%- endif -%}
 
     {#- Redeploy: current columns with no desired column of the same id are being dropped
@@ -124,11 +135,12 @@ macroString: |-
                                             (desired falls back to node in run)
       des/curObjectNameFullPath             `CATALOG`.`SCHEMA`.`NAME`
       desired/currentCatalogSchema          catalog.schema of the node's location
-      cloneObjectNameFullPath               <current name>_COALESCE_INTERNAL_TABLE
+      cloneObjectNameFullPath               <current name>_COALESCE_INTERNAL_TABLE (<new name>_... when tableRenamed)
       alterObjectNameFullPath               what alter_ macros change: clone (table) / view
       droppedColumns / renamedColumns       backtick-quoted current column names
       tableReplaced                         set by alter_clone_swap_sql() once the clone replaced the table
       viewRenamed                           a view renamed / moved within its catalog (ALTER VIEW ... RENAME TO)
+      tableRenamed                          a table renamed / moved within its catalog (ALTER TABLE ... RENAME TO)
       metaDataChanged                       set by the redeploy macros
   ===========================================================================#}
   {%- set nsNodeVariables = namespace(desiredMatType = "",
@@ -143,6 +155,7 @@ macroString: |-
                                       renamedColumns = [],
                                       tableReplaced = false,
                                       viewRenamed = false,
+                                      tableRenamed = false,
                                       metaDataChanged = false) -%}
   {{- initialize_node_variables(nsNodeVariables) -}}
 
@@ -902,7 +915,8 @@ macroString: |-
   {#===========================================================================
     validate_partition_cluster(hardFail): failing "Invalid configuration: partitionBy / clusterKey"
     checks — partitioning is set on columns only (no node-level @partitionBy), partitioning and liquid
-    clustering can not be combined, at most 4 clustering columns.
+    clustering can not be combined, at most 4 clustering columns. (A clustered table switched to
+    partitioning is recreated, like any partitioning change.)
     Call in the table branch of create, before any DDL.
   ===========================================================================#}
   {%- macro validate_partition_cluster(hardFail=true) -%}
@@ -1048,11 +1062,10 @@ macroString: |-
 
   {#===========================================================================
     get_table_properties_sql(nodeColumns): TBLPROPERTIES with column mapping (needed to rename /
-    drop columns) and, when a column has a DEFAULT, the column-defaults table feature.
+    drop columns). Column defaults are not supported (see default_value_warning_sql).
   ===========================================================================#}
   {%- macro get_table_properties_sql(nodeColumns) -%}
-      {%- set hasDefault = nodeColumns | default([]) | rejectattr('isSurrogateKey') | selectattr('defaultValue') | list | length > 0 -%}
-      TBLPROPERTIES('delta.columnMapping.mode' = 'name'{%- if hasDefault %}, 'delta.feature.allowColumnDefaults' = 'supported'{%- endif %})
+      TBLPROPERTIES('delta.columnMapping.mode' = 'name')
   {%- endmacro -%}
 
   {#===========================================================================
@@ -1129,13 +1142,13 @@ macroString: |-
     SECTION 6: Redeploy (advanced deploy: drop, alter on a clone, metadata)
 
     A table is recreated (drop + create) when what Databricks cannot alter changes: the
-    materialization type, the partitioning or the identity (surrogate key) column. Every other
-    change on a redeploy goes through the clone flow: Clone Table -> column alters on the clone ->
-    changed table options on the clone (comment, clustering, primary key, node and column tags) ->
-    Replace Table using Clone (the clone is deep-cloned back over the table; it carries all of
-    them over) -> Delete
-    Table (the clone). This covers column changes, a rename / move, and a change of the table
-    comment, @clusterKey, @primaryKey, node-level @tag or column-level @tag.
+    materialization type, the partitioning or the identity (surrogate key) column. Otherwise:
+    Rename Table (ALTER TABLE ... RENAME TO, when renamed or moved within the catalog) ->
+    Clone Table -> column, clustering and primary key changes on the clone -> Replace Table using
+    Clone (only when one of those changed, or the table moved to another catalog) -> changed table
+    comment and node / column tags on the live table -> Delete Table (the clone). Only what changed
+    is altered: a DEEP CLONE and a RENAME keep everything else.
+    @defaultValue is not supported: it is ignored, with a warning.
     Tags are never part of CREATE: on the first deploy they are set with ALTER ... SET TAGS
     right after the create. Views are recreated when their definition changes.
   ===========================================================================#}
@@ -1201,12 +1214,31 @@ macroString: |-
   {%- endmacro -%}
 
   {#===========================================================================
-    alter_modify_columns_sql(): data type, nullability, description and default changes, using
-    the old column names. Databricks takes one ALTER COLUMN action per statement, so each change
+    default_value_warning_sql(): column defaults are not supported - @defaultValue is never applied
+    (not on create, not on redeploy). Non-failing "Warning: Default Value Ignored" listing the
+    columns that have one (the surrogate key has its own warning). Call in the table branch.
+  ===========================================================================#}
+  {%- macro default_value_warning_sql() -%}
+      {%- set dflt = namespace(items=[]) -%}
+      {%- for col in columns if not col.isSurrogateKey and col.defaultValue | default('', true) | string | trim | length > 0 -%}
+          {%- set dflt.items = dflt.items + [col.name] -%}
+      {%- endfor -%}
+
+      {%- if dflt.items %}
+          {{ test_stage('Warning: Default Value Ignored', true) }}
+          -- @defaultValue on {{ dflt.items | join(', ') }} is ignored: column defaults are not supported.
+          SELECT 1 AS MESSAGE
+      {%- endif %}
+  {%- endmacro -%}
+
+  {#===========================================================================
+    alter_modify_columns_sql(): data type, nullability and description changes, using the old
+    column names. @defaultValue is not supported (default_value_warning_sql warns).
+    Databricks takes one ALTER COLUMN action per statement, so each change
     is its own stage: "Alter Column Data Type: `col`" (only a widening change, e.g. INT -> BIGINT;
     an "Enable Type Widening" stage sets delta.enableTypeWidening on the clone first, and the
-    Replace Table using Clone carries it to the table) and "Alter Column: `col`" for SET / DROP NOT NULL
-    and SET / DROP DEFAULT. Changed column comments are combined into one statement
+    Replace Table using Clone carries it to the table) and "Alter Column: `col`" for SET / DROP NOT NULL.
+    Changed column comments are combined into one statement
     (ALTER COLUMN a COMMENT 'x', b COMMENT 'y'): "Alter Column Comment: `col`" for one column,
     "Alter Column Comments" for several. Call before alter_rename_columns_sql().
   ===========================================================================#}
@@ -1226,9 +1258,6 @@ macroString: |-
               {%- set colName = '`' ~ curCol.name ~ '`' -%}
               {%- set currentNotNull = curCol.nullable == false or curCol.name in curPk.items -%}
               {%- set desiredNotNull = desCol.nullable == false or desCol.name in desPk.items -%}
-              {#- The identity surrogate key has no DEFAULT #}
-              {%- set currentDefaultValue = (curCol.defaultValue | string | trim) if (curCol.defaultValue and not curCol.isSurrogateKey) else none -%}
-              {%- set desiredDefaultValue = (desCol.defaultValue | string | trim) if (desCol.defaultValue and not desCol.isSurrogateKey) else none -%}
               {%- set currentDescription = curCol.description | default('', true) | trim -%}
               {%- set desiredDescription = desCol.description | default('', true) | trim -%}
 
@@ -1242,9 +1271,6 @@ macroString: |-
               {%- endif -%}
               {%- if currentDescription != desiredDescription -%}
                   {%- set ns.comments = ns.comments + [{'column': colName, 'sql': colName ~ " COMMENT '" ~ sql_string(desiredDescription) ~ "'"}] -%}
-              {%- endif -%}
-              {%- if currentDefaultValue != desiredDefaultValue -%}
-                  {%- set ns.actions = ns.actions + [{'stage': 'Alter Column: ' ~ colName, 'sql': 'ALTER COLUMN ' ~ colName ~ ((' SET DEFAULT ' ~ desiredDefaultValue) if desiredDefaultValue != none else ' DROP DEFAULT')}] -%}
               {%- endif -%}
           {%- endif -%}
       {%- endfor -%}
@@ -1273,9 +1299,7 @@ macroString: |-
 
   {#===========================================================================
     alter_add_columns_sql(): "Add Column" — one ALTER for columns with a new id, with their
-    description. Delta can not add a column with a DEFAULT, so for each new column with a
-    default: "Set Default: <col>" after the add. Existing rows are not backfilled — they keep NULL;
-    the default applies to rows inserted from then on.
+    description. @defaultValue is not supported (default_value_warning_sql warns).
   ===========================================================================#}
   {%- macro alter_add_columns_sql() -%}
       {%- set ns = namespace(items=[]) -%}
@@ -1298,12 +1322,6 @@ macroString: |-
           {%- endfor %}
           )
           {%- set nsNodeVariables.metaDataChanged = true -%}
-
-          {%- for desCol in ns.items if desCol.defaultValue and not desCol.isSurrogateKey %}
-              {{ stage('Set Default: ' + desCol.name) }}
-              ALTER TABLE {{ nsNodeVariables.alterObjectNameFullPath }}
-              ALTER COLUMN `{{ desCol.name }}` SET DEFAULT {{ desCol.defaultValue }}
-          {%- endfor %}
       {%- endif %}
   {%- endmacro -%}
 
@@ -1341,84 +1359,47 @@ macroString: |-
   {%- endmacro -%}
 
   {#===========================================================================
-    tags_differ(curTagList, desTagList): 'true' when the two @tag lists apply a different set of
-    key / value pairs (duplicate keys resolved the same way as alter_tags_sql); '' otherwise.
-  ===========================================================================#}
-  {%- macro tags_differ(curTagList, desTagList) -%}
-      {%- set cur = namespace(entries=[]) -%}
-      {{- get_unique_tags(curTagList, cur) -}}
-      {%- set des = namespace(entries=[]) -%}
-      {{- get_unique_tags(desTagList, des) -}}
-      {%- set a = namespace(items=[]) -%}
-      {%- for t in cur.entries -%}{%- set a.items = a.items + [t.key ~ '=' ~ t.value] -%}{%- endfor -%}
-      {%- set b = namespace(items=[]) -%}
-      {%- for t in des.entries -%}{%- set b.items = b.items + [t.key ~ '=' ~ t.value] -%}{%- endfor -%}
-      {%- if (a.items | sort) != (b.items | sort) -%}true{%- endif -%}
-  {%- endmacro -%}
-
-  {#===========================================================================
-    table_options_changed(): 'true' when a table-level option differs between the current and the
-    desired state - the table comment, @clusterKey, @primaryKey, node-level @tag, or a column-level
-    @tag (columns matched by @id; a new column with tags counts too). '' otherwise. Used by
-    alter_clone_swap_sql() so these changes go through the clone flow like column changes.
-  ===========================================================================#}
-  {%- macro table_options_changed() -%}
-      {%- set chg = namespace(any=false) -%}
-      {%- if (currentState.node.description | default('', true) | trim) != (node.description | default('', true) | trim) -%}
-          {%- set chg.any = true -%}
-      {%- endif -%}
-      {%- if (get_clusterby_sql(currentState.columns) | trim | lower) != (get_clusterby_sql(columns) | trim | lower) -%}
-          {%- set chg.any = true -%}
-      {%- endif -%}
-      {%- if (get_primary_key_sql(currentState.columns, currentState.node.name) | trim | lower) != (get_primary_key_sql(columns, node.name) | trim | lower) -%}
-          {%- set chg.any = true -%}
-      {%- endif -%}
-      {%- if (tags_differ(currentState.config.tag, config.tag) | trim) == 'true' -%}
-          {%- set chg.any = true -%}
-      {%- endif -%}
-      {%- for desCol in columns if not chg.any -%}
-          {%- set idMatch = namespace(items=[]) -%}
-          {{- match_columns_by_id(currentState.columns, desCol.id, idMatch) -}}
-          {%- set curCol = idMatch.items | first if idMatch.items else none -%}
-          {%- set curColTags = curCol.tag if (curCol and curCol.tag is defined) else none -%}
-          {%- if (tags_differ(curColTags, desCol.tag if desCol.tag is defined else none) | trim) == 'true' -%}
-              {%- set chg.any = true -%}
-          {%- endif -%}
-      {%- endfor -%}
-      {%- if chg.any -%}true{%- endif -%}
-  {%- endmacro -%}
-
-  {#===========================================================================
-    alter_clone_swap_sql(alterSql): wraps the alters in Clone Table -> alterSql -> Replace Table
-    using Clone, the pattern the Databricks YAML node types use: the table is deep-cloned, the
-    alters run on the clone, and the clone is deep-cloned back over the table (CREATE OR REPLACE
-    ... DEEP CLONE), so a failed alter never touches the table. Every change is made on the clone:
-    the column alters, then the changed table options (alter_table_options_sql). A DEEP CLONE
-    carries the comment, clustering, primary key and tags over, so nothing is re-applied after
-    the replace. The clone is kept: alter_delete_clone_sql() drops it as the last stage.
-    A changed primary key (or clustering) is dropped from the clone first, since it blocks
-    DROP NOT NULL and dropping its columns; alter_table_options_sql() sets the new one.
-    When the node was renamed or moved the clone is copied to the new name and the old
-    table dropped. Also runs when only a table option changed (comment, clustering, primary key,
-    node or column tags - see table_options_changed()), so every redeploy change goes through the
-    clone. '' when nothing changed and the name is unchanged.
+    alter_clone_swap_sql(alterSql): the table redeploy.
+      1. "Rename Table" (ALTER TABLE ... RENAME TO) when the table was renamed or moved within its
+         catalog - first, so every other change is made on the renamed table. It keeps the data,
+         comments, primary key, tags, grants and history.
+      2. When a column, the clustering or the primary key changed, or the table moved to another
+         catalog: Clone Table (a DEEP CLONE of the table) -> alterSql and the clustering / primary
+         key changes on the clone -> Replace Table using Clone (the clone is deep-cloned back over
+         the table, or into the new catalog followed by "Drop Current Table"). A failed alter never
+         touches the table. A DEEP CLONE carries the comments, NOT NULL, clustering, primary key
+         and tags over. A changed primary key (or clustering) is dropped from the clone first,
+         since it blocks DROP NOT NULL and dropping its columns.
+      3. The changed table comment and node / column tags, on the live table (alter_live_options_sql).
+    The clone is dropped by alter_delete_clone_sql() as the last stage. '' when nothing changed.
   ===========================================================================#}
   {%- macro alter_clone_swap_sql(alterSql) -%}
       {%- set clonePath = nsNodeVariables.cloneObjectNameFullPath -%}
       {%- set currentPath = nsNodeVariables.curObjectNameFullPath -%}
       {%- set desiredPath = nsNodeVariables.desObjectNameFullPath -%}
-      {%- set pathChanged = currentPath != desiredPath -%}
+      {%- set renamed = nsNodeVariables.tableRenamed -%}
+      {%- set movedCatalog = currentPath != desiredPath and not renamed -%}
+      {#- After a rename the table is at its new name #}
+      {%- set sourcePath = desiredPath if renamed else currentPath -%}
       {%- set currentPrimaryKey = get_primary_key_sql(currentState.columns, currentState.node.name) | trim -%}
       {%- set desiredPrimaryKey = get_primary_key_sql(columns, node.name) | trim -%}
       {%- set primaryKeyChanged = (currentPrimaryKey | lower) != (desiredPrimaryKey | lower) -%}
       {%- set currentClusterBy = get_clusterby_sql(currentState.columns) | trim -%}
-      {%- set clusterByChanged = (currentClusterBy | lower) != (get_clusterby_sql(columns) | trim | lower) -%}
+      {%- set desiredClusterBy = get_clusterby_sql(columns) | trim -%}
+      {%- set clusterByChanged = (currentClusterBy | lower) != (desiredClusterBy | lower) -%}
       {%- set tableProperties = get_table_properties_sql(columns) | trim -%}
-      {%- set optionsChanged = (table_options_changed() | trim) == 'true' -%}
+      {%- set cloneNeeded = alterSql | trim | length > 0 or movedCatalog or primaryKeyChanged or clusterByChanged -%}
 
-      {%- if alterSql | trim | length > 0 or pathChanged or optionsChanged %}
+      {%- if renamed %}
+          {#- A plain stage, so it runs first, in template order #}
+          {{ stage('Rename Table') }}
+          ALTER TABLE {{ currentPath }} RENAME TO {{ desiredPath }}
+          {%- set nsNodeVariables.metaDataChanged = true -%}
+      {%- endif %}
+
+      {%- if cloneNeeded %}
           {{ stage('Clone Table') }}
-          CREATE OR REPLACE TABLE {{ clonePath }} DEEP CLONE {{ currentPath }} {{ tableProperties }}
+          CREATE OR REPLACE TABLE {{ clonePath }} DEEP CLONE {{ sourcePath }} {{ tableProperties }}
 
           {%- if primaryKeyChanged and currentPrimaryKey | length > 0 %}
               {{ stage('Drop Primary Key') }}
@@ -1434,13 +1415,24 @@ macroString: |-
 
           {{ alterSql }}
 
-          {#- Table options (comment, clustering, primary key, tags) that changed, also on the clone #}
-          {{ alter_table_options_sql(clonePath) }}
+          {#- A changed clustering was set to NONE above: set the new one (nothing when it was removed) #}
+          {%- if clusterByChanged and desiredClusterBy | length > 0 %}
+              {{ stage('Alter Cluster By') }}
+              ALTER TABLE {{ clonePath }}
+              {{ desiredClusterBy }}
+          {%- endif %}
+
+          {#- A changed key was dropped above: add the new one (nothing when it was removed) #}
+          {%- if primaryKeyChanged and desiredPrimaryKey | length > 0 %}
+              {{ stage('Add Primary Key') }}
+              ALTER TABLE {{ clonePath }}
+              ADD {{ desiredPrimaryKey }}
+          {%- endif %}
 
           {{ stage('Replace Table using Clone') }}
           CREATE OR REPLACE TABLE {{ desiredPath }} DEEP CLONE {{ clonePath }} {{ tableProperties }}
 
-          {%- if pathChanged %}
+          {%- if movedCatalog %}
               {#- A plain stage: it must run after Replace Table using Clone, in template order #}
               {{ stage('Drop Current Table - ' + currentState.node.name) }}
               DROP TABLE IF EXISTS {{ currentPath }}
@@ -1449,45 +1441,30 @@ macroString: |-
           {%- set nsNodeVariables.tableReplaced = true -%}
           {%- set nsNodeVariables.metaDataChanged = true -%}
       {%- endif %}
+
+      {#- Changed table comment and tags, on the live table #}
+      {%- set liveOptions = alter_live_options_sql(desiredPath) | trim %}
+      {%- if liveOptions | length > 0 %}
+          {{ liveOptions }}
+          {%- set nsNodeVariables.metaDataChanged = true -%}
+      {%- endif %}
   {%- endmacro -%}
 
   {#===========================================================================
-    alter_table_options_sql(path): table-level option changes, made on the clone (path) before it
-    replaces the table. A DEEP CLONE carries every one of them over (table comment, clustering,
-    primary key as <table>_pk, node and column tags - tested on Databricks), so only what changed
-    is altered:
+    alter_live_options_sql(path): the table comment and the node / column tags that changed, set on
+    the live table (path) - after Replace Table using Clone when the table was cloned:
       "Alter Table Comment"      COMMENT ON TABLE (the description, or NULL when it was removed)
-      "Alter Cluster By"         ALTER TABLE ... CLUSTER BY (a changed clustering was dropped from the clone first)
-      "Add Primary Key"          the new key (a changed key was dropped from the clone first)
       "Unset / Set Tags"         changed node tags; removed keys unset
       "Unset / Set Tags: `col`"  changed column tags (columns matched by @id, by their new name)
-    Called by alter_clone_swap_sql(), after the column alters and before Replace Table using Clone.
+    Unchanged ones are left as they are: a DEEP CLONE and a RENAME both keep them.
   ===========================================================================#}
-  {%- macro alter_table_options_sql(path) -%}
+  {%- macro alter_live_options_sql(path) -%}
       {%- set currentDescription = currentState.node.description | default('', true) | trim -%}
       {%- set desiredDescription = node.description | default('', true) | trim -%}
-      {%- set currentClusterBy = get_clusterby_sql(currentState.columns) | trim -%}
-      {%- set desiredClusterBy = get_clusterby_sql(columns) | trim -%}
-      {%- set currentPrimaryKey = get_primary_key_sql(currentState.columns, currentState.node.name) | trim -%}
-      {%- set desiredPrimaryKey = get_primary_key_sql(columns, node.name) | trim -%}
 
       {%- if currentDescription != desiredDescription %}
           {{ stage('Alter Table Comment') }}
           COMMENT ON TABLE {{ path }} IS {{ ("'" ~ sql_string(desiredDescription) ~ "'") if desiredDescription | length > 0 else 'NULL' }}
-      {%- endif %}
-
-      {#- A changed clustering was set to NONE on the clone first: set the new one (nothing when it was removed) #}
-      {%- if (currentClusterBy | lower) != (desiredClusterBy | lower) and desiredClusterBy | length > 0 %}
-          {{ stage('Alter Cluster By') }}
-          ALTER TABLE {{ path }}
-          {{ desiredClusterBy }}
-      {%- endif %}
-
-      {#- A changed key was dropped from the clone first: add the new one (nothing when it was removed) #}
-      {%- if (currentPrimaryKey | lower) != (desiredPrimaryKey | lower) and desiredPrimaryKey | length > 0 %}
-          {{ stage('Add Primary Key') }}
-          ALTER TABLE {{ path }}
-          ADD {{ desiredPrimaryKey }}
       {%- endif %}
 
       {{ alter_tags_sql('TABLE', path, currentState.config.tag, config.tag) }}
