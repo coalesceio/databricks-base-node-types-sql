@@ -2,7 +2,7 @@
 @nodeType("SQLDimension")
 SELECT
     `client_id`                            AS `client_id`          @id("1e0124") @isBusinessKey,
-    `client_name`                          AS `client_name`        @id("88e9c1"),
+    `client_name`                          AS `client_name`        @id("88e9c1") @primaryKey(1),
     `email`                                AS `email`              @id("8fe305"),
     `region`                               AS `region`             @id("5e6db8"),
     `update_time`                          AS `update_time`        @id("02527c"),

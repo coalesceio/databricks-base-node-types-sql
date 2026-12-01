@@ -2,7 +2,7 @@
 @nodeType("SQLDimension")
 SELECT
     CAST(0 AS BIGINT)                        AS `dim_clients_KEY`     @id("c0af84") @isSurrogateKey,
-    `client_id`                              AS `client_id`           @id("d11260"),
+    `client_id`                              AS `client_id`           @id("d11260")@isBusinessKey,
     `client_name`                            AS `client_name`         @id("d2224f"),
     `email`                                  AS `email`               @id("1fde8e"),
     `region`                                 AS `region`              @id("5c94dc"),

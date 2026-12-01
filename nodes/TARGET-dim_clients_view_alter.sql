@@ -2,7 +2,7 @@
 @nodeType("SQLDimension")
 @materializationType("view")
 @description("Dimension view to test rename, comment and tag changes")
-@tag("env", "dev")
+@tag("env", "prod")
 SELECT
     `client_id`                          AS `client_id`          @id("74a1ba") @isBusinessKey,
     `client_name`                        AS `client_name`        @id("f37b8f"),

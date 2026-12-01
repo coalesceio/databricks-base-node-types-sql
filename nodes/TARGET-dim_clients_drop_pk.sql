@@ -1,7 +1,7 @@
 @id("ecb7bc46-3940-42f8-9b6a-73b90146013e")
 @nodeType("SQLDimension")
 SELECT
-    `client_id`                            AS `client_id`          @id("4b4013") @isBusinessKey @primaryKey(1),
+    CAST(`client_id` AS BIGINT)                            AS `client_id`          @id("4b4013") @isBusinessKey,
     `client_name`                          AS `client_name`        @id("d8e228"),
     `email`                                AS `email`              @id("314b5d"),
     `region`                               AS `region`             @id("6884af"),

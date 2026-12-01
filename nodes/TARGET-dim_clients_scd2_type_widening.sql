@@ -1,8 +1,9 @@
 @id("9442ce91-8eb3-426d-8b9d-e2dacdea1699")
 @nodeType("SQLDimension")
+@tag("PII1", "YES")
 SELECT
     CAST(0 AS BIGINT)                        AS `dim_clients_scd2_type_widening_KEY` @id("5cf392") @isSurrogateKey,
-    CAST(`client_id` AS INT)                 AS `client_id`                          @id("14da27") @isBusinessKey,
+    CAST(`client_id` AS BIGINT)                 AS `client_id`                          @id("14da27") @isBusinessKey,
     `client_name`                            AS `client_name`                        @id("1de1af"),
     `email`                                  AS `email`                              @id("cdb67d") @isChangeTracking,
     `region`                                 AS `region`                             @id("e10d15") @isChangeTracking,
