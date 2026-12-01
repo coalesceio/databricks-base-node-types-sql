@@ -5,8 +5,9 @@
 @tag("PII12", "YES")
 SELECT
     `supplier`.`s_suppkey`                                   AS `s_suppkey`  @id("27260c") @primaryKey(1) @notNull,
-    `supplier`.`s_name`                                      AS `s_name`     @id("ccc714") @clusterKey(1),
-    `supplier`.`s_address`                                   AS `s_address`  @id("878306"),
+    `supplier`.`s_name`                                      AS `s_name`     @id("ccc714") @clusterKey(1) @tag("PII12", "YES")
+,
+    `supplier`.`s_address`                                   AS `s_address`  @id("878306") @description("new"),
     `supplier`.`s_phone`                                     AS `s_phone`    @id("7dbdd5"),
     `supplier`.`s_acctbal`                                   AS `s_acctbal1`  @id("010d3e"),
     CAST(COALESCE(`nation`.`n_name`, 'UNKNOWN') AS STRING)   AS `n_name`     @id("37aee4"),
