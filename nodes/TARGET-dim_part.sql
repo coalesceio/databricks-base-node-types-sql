@@ -2,6 +2,7 @@
 @nodeType("SQLDimension")
 @description("Orders pipeline - part dimension, mergeStrategy upsert (matched rows updated, new rows inserted)")
 @mergeStrategy("upsert")
+@tag("PII12", "YES")
 SELECT
     CAST(0 AS BIGINT)                    AS `dim_part_KEY`       @id("1f2e83") @isSurrogateKey,
     `p_partkey`                          AS `p_partkey`          @id("3a3cb7") @isBusinessKey,
