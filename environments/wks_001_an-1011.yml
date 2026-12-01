@@ -1,5 +1,14 @@
 fileVersion: 1
 id: "1011"
-mappingDefinitions: {}
+mappingDefinitions:
+  SRC:
+    database: coalesce
+    schema: sample_source
+  SRC2:
+    database: coalesce
+    schema: sample_data
+  TARGET:
+    database: coalesce
+    schema: target_dev
 name: wks_001_an
 type: Environment
