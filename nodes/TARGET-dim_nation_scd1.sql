@@ -12,4 +12,4 @@ SELECT
     `timestamp_col`                      AS `timestamp_col`       @id("a91d1f"),
     CAST(CURRENT_TIMESTAMP AS TIMESTAMP) AS `SYSTEM_CREATE_DATE`  @id("1e4e89") @isSystemCreateDate,
     CAST(CURRENT_TIMESTAMP AS TIMESTAMP) AS `SYSTEM_UPDATE_DATE`  @id("db5687") @isSystemUpdateDate
-FROM {{ ref('TARGET', 'wrk_nation_scd2') }} `wrk_nation_scd1`
+FROM {{ ref('TARGET', 'wrk_nation_scd2_tbl') }} `wrk_nation_scd1`
