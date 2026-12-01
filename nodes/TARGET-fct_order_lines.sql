@@ -16,7 +16,7 @@ SELECT
     `wrk_order_lines`.`tax_amount`          AS `tax_amount1`         @id("9d647e"),
     CAST(CURRENT_TIMESTAMP AS TIMESTAMP)    AS `SYSTEM_CREATE_DATE` @id("a50780") @isSystemCreateDate,
     CAST(CURRENT_TIMESTAMP AS TIMESTAMP)    AS `SYSTEM_UPDATE_DATE` @id("e79005") @isSystemUpdateDate
-FROM {{ ref('TARGET', 'wrk_order_lines_1') }} `wrk_order_lines`
+FROM {{ ref('TARGET', 'wrk_order_lines_11') }} `wrk_order_lines`
 LEFT JOIN {{ ref('TARGET', 'dim_part') }} `dim_part`
     ON `wrk_order_lines`.`l_partkey` = `dim_part`.`p_partkey`
 LEFT JOIN {{ ref('TARGET', 'dim_supplier') }} `dim_supplier`
