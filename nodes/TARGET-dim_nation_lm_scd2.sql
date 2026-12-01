@@ -15,4 +15,4 @@ SELECT
     CAST(CURRENT_TIMESTAMP AS TIMESTAMP)     AS `SYSTEM_CREATE_DATE`     @id("1c06b1") @isSystemCreateDate,
     CAST(CURRENT_TIMESTAMP AS TIMESTAMP)     AS `SYSTEM_UPDATE_DATE`     @id("f6d0ce") @isSystemUpdateDate,
     CAST('2999-12-31 00:00:00' AS TIMESTAMP) AS `SYSTEM_END_DATE`        @id("caeae2") @isSystemEndDate
-FROM {{ ref('TARGET', 'wrk_nation_scd1') }} `wrk_nation_scd1`
+FROM {{ ref('TARGET', 'wrk_nation_scd2') }} `wrk_nation_scd1`

@@ -10,7 +10,7 @@ WITH `LATEST_NATION` AS (
 )
 SELECT
     `nation`.`n_nationkey`                                                       AS `n_nationkey`   @id("63578f") @not_null @uniqueness,
-    CAST(COALESCE(NULLIF(TRIM(`nation`.`n_name`), ''), 'UNKNOWN') AS STRING)     AS `n_name`        @id("dde292"),
+    CAST(COALESCE(NULLIF(TRIM(`nation`.`n_name`), ''), 'UNKNOWN') AS STRING)     AS `n_name`        @id("dde292") @notNull @primaryKey(1),
     `nation`.`n_regionkey`                                                       AS `n_regionkey`   @id("19d545"),
     CAST(COALESCE(NULLIF(TRIM(`region`.`r_name`), ''), 'UNKNOWN') AS STRING)     AS `r_name`        @id("bd22a8"),
     CAST(COALESCE(`nation`.`n_comment`, '') AS STRING)                           AS `n_comment`     @id("bd75f3"),
