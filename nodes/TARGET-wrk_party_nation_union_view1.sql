@@ -38,7 +38,8 @@ WITH `ALL_NATIONS` AS (
 SELECT
     CAST(`p`.`party_type` AS STRING)                                         AS `party_type`      @id("2dc7b7") @not_null @accepted_values("'CUSTOMER'") @accepted_values("'SUPPLIER'"),
     `p`.`party_key`                                                          AS `party_key`       @id("8071eb") @not_null,
-    CAST(COALESCE(NULLIF(TRIM(`p`.`party_name`), ''), 'UNKNOWN') AS STRING)  AS `party_name`      @id("cccfc5"),
+    CAST(COALESCE(NULLIF(TRIM(`p`.`party_name`), ''), 'UNKNOWN') AS STRING)  AS `party_name`      @id("cccfc5") @tag("PII12", "YES")
+,
     CAST(`p`.`party_phone` AS STRING)                                        AS `party_phone`     @id("2fc3eb"),
     CAST(`p`.`party_acctbal` AS DECIMAL(18,2))                               AS `party_acctbal`   @id("a72421"),
     `p`.`party_nationkey`                                                    AS `party_nationkey` @id("14d8d2"),
