@@ -9,7 +9,7 @@ SELECT
     COUNT(*)                                        AS `line_count`     @id("a63fb5"),
     SUM(`fct_order_lines`.`l_quantity`)             AS `total_quantity` @id("cb79e3"),
     SUM(`fct_order_lines`.`net_amount`)             AS `total_net_amount` @id("7cd8d1"),
-    SUM(`fct_order_lines`.`tax_amount`)             AS `total_tax_amount` @id("073369"),
+    SUM(`fct_order_lines`.`tax_amount1`)             AS `total_tax_amount` @id("073369"),
     CAST(CURRENT_TIMESTAMP AS TIMESTAMP)            AS `LOAD_TIMESTAMP` @id("de5fe1")
 FROM {{ ref('TARGET', 'fct_order_lines') }} `fct_order_lines`
 LEFT JOIN {{ ref('TARGET', 'dim_supplier') }} `dim_supplier`
