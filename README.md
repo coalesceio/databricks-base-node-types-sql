@@ -128,7 +128,7 @@ The Work Node type has three configuration groups:
 | `@notNull` ***(reserved)*** | Marks column as NOT NULL.<br/>**Note:** Ignored on Views.<br/>Example: `@notNull` |
 | `@description(<text>)` ***(reserved)*** | Adds a column `COMMENT`.<br/>Example: `@description("timestamp column")` |
 | [`@defaultValue(<value>)`](#defaultvalue) ***(reserved)*** | Adds a column DEFAULT. |
-| [`@partitionBy`](#partitionby) | Adds this column to the table's `PARTITIONED BY` list (a bare flag, no parameters). |
+| [`@partitionBy(position?)`](#partitionby) | Adds this column to the table's `PARTITIONED BY` list, in the order given by the optional **position** (lowest first). |
 | [`@clusterKey(position)`](#clusterkey) | Marks a column as part of the table's liquid clustering key (`CLUSTER BY`), in the order given by **position** (lowest first). |
 | [`@primaryKey(position)`](#primarykey) | Marks a column as part of the table's (informational) primary key. |
 | [`@tag(tagName, tagValue)`](#tag) ***(repeatable)*** | Applies a Unity Catalog tag to this column. |
@@ -151,7 +151,7 @@ Every deployment of a Work node first runs these checks before any change in Dat
 | **Unsupported Materialization Type: \<node\>** | `@materializationType` is not `table` or `view` (Databricks has no transient table) — stops the deployment and the run with the reason as the error message |
 | **Warning: Duplicate Tags Found: \<node\>** | Non-failing — the same tag key applied more than once on the node or on one column; an object or column holds one value per tag key, so the last `@tag` for that key is applied |
 | **Warning: Column Tags Ignored: \<node\>** | Non-failing, view only — column-level `@tag` is applied to tables only |
-| **Invalid configuration: partitionBy \| clusterKey** | Table only — a node-level `@partitionBy`, a column-level `@partitionBy` with parameters, partitioning combined with clustering, or more than 4 cluster columns. See [Partitioning](#partitionby) and [Clustering](#clusterkey). |
+| **Invalid configuration: partitionBy \| clusterKey** | Table only — a node-level `@partitionBy`, partitioning combined with clustering, or more than 4 cluster columns. See [Partitioning](#partitionby) and [Clustering](#clusterkey). |
 
 #### Work Initial Deployment
 
@@ -309,7 +309,7 @@ The Dimension Node type has three configuration groups:
 | `@notNull` ***(reserved)*** | Marks column as NOT NULL.<br/>**Note:** Ignored on Views.<br/>Example: `@notNull` |
 | `@description(<text>)` ***(reserved)*** | Adds a column `COMMENT`.<br/>Example: `@description("timestamp column")` |
 | [`@defaultValue(<value>)`](#defaultvalue) ***(reserved)*** | Adds a column DEFAULT. |
-| [`@partitionBy`](#partitionby) | Adds this column to the table's `PARTITIONED BY` list (a bare flag, no parameters). |
+| [`@partitionBy(position?)`](#partitionby) | Adds this column to the table's `PARTITIONED BY` list, in the order given by the optional **position** (lowest first). |
 | [`@clusterKey(position)`](#clusterkey) | Marks a column as part of the table's liquid clustering key (`CLUSTER BY`), in the order given by **position** (lowest first). |
 | [`@primaryKey(position)`](#primarykey) | Marks a column as part of the table's (informational) primary key. |
 | [`@tag(tagName, tagValue)`](#tag) ***(repeatable)*** | Applies a Unity Catalog tag to this column. |
@@ -637,7 +637,7 @@ The Fact Node type has three configuration groups:
 | `@notNull` ***(reserved)*** | Marks column as NOT NULL.<br/>**Note:** Ignored on Views.<br/>Example: `@notNull` |
 | `@description(<text>)` ***(reserved)*** | Adds a column `COMMENT`.<br/>Example: `@description("timestamp column")` |
 | [`@defaultValue(<value>)`](#defaultvalue) ***(reserved)*** | Adds a column DEFAULT. |
-| [`@partitionBy`](#partitionby) | Adds this column to the table's `PARTITIONED BY` list (a bare flag, no parameters). |
+| [`@partitionBy(position?)`](#partitionby) | Adds this column to the table's `PARTITIONED BY` list, in the order given by the optional **position** (lowest first). |
 | [`@clusterKey(position)`](#clusterkey) | Marks a column as part of the table's liquid clustering key (`CLUSTER BY`), in the order given by **position** (lowest first). |
 | [`@primaryKey(position)`](#primarykey) | Marks a column as part of the table's (informational) primary key. |
 | [`@tag(tagName, tagValue)`](#tag) ***(repeatable)*** | Applies a Unity Catalog tag to this column. |
@@ -1011,13 +1011,16 @@ Adds a column DEFAULT.
 
 ##### `@partitionBy`
 
-`@partitionBy`
+`@partitionBy(position?)`
 
 Adds this column to the table's `PARTITIONED BY` list.
 
-* A **bare flag on the column** — it takes no parameters. A column-level `@partitionBy` with parameters stops the deploy with **Invalid configuration: partitionBy**.
+| **Parameter** | **Description** |
+|---|---|
+| **position** | **(optional)** Position of the column in the partition key (lowest first). Without it, the column keeps the order it appears in the SELECT. |
+
 * Partitioning is set **on columns only** — there is no node-level `@partitionBy`; one on the node stops the deploy with **Invalid configuration: partitionBy**.
-* Can be placed on more than one column; the columns are partitioned in the order they appear in the SELECT.
+* Can be placed on more than one column. With positions the columns are partitioned in position order; bare `@partitionBy` columns keep their SELECT order.
 * Databricks partitions by columns only — to partition by an expression, compute it as its own column in the SELECT, e.g. ``CAST(`LAST_MODIFIED` AS DATE) AS `LOAD_DATE` @partitionBy``.
 * **Cannot be combined with `@clusterKey`** — Databricks rejects a table that is both partitioned and liquid-clustered; the deploy stops with **Invalid configuration: clusterKey**.
 * ⚠️ On redeployment, adding, removing or changing a partition column **drops and recreates the table** (Databricks cannot alter partitioning) — all existing rows are lost and the table is empty until the next run reloads it. For SCD Type 2 history this cannot be rebuilt from the source. See [Recreating the Work Tables](#recreating-the-work-tables).
@@ -1026,8 +1029,8 @@ Adds this column to the table's `PARTITIONED BY` list.
 **Example:**
 
 ```sql
-CAST(`LAST_MODIFIED` AS DATE) AS `LOAD_DATE` @partitionBy
-`REGION`                      AS `REGION`    @partitionBy
+CAST(`LAST_MODIFIED` AS DATE) AS `LOAD_DATE` @partitionBy(2)
+`REGION`                      AS `REGION`    @partitionBy(1)    -- PARTITIONED BY (`REGION`, `LOAD_DATE`)
 ```
 
 ##### `@clusterKey`

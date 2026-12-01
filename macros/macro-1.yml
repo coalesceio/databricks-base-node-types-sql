@@ -901,8 +901,8 @@ macroString: |-
 
   {#===========================================================================
     validate_partition_cluster(hardFail): failing "Invalid configuration: partitionBy / clusterKey"
-    checks — partitioning is set on columns only (no node-level @partitionBy), a column-level @partitionBy
-    takes no parameters, partitioning and liquid clustering can not be combined, at most 4 clustering columns.
+    checks — partitioning is set on columns only (no node-level @partitionBy), partitioning and liquid
+    clustering can not be combined, at most 4 clustering columns.
     Call in the table branch of create, before any DDL.
   ===========================================================================#}
   {%- macro validate_partition_cluster(hardFail=true) -%}
@@ -911,18 +911,7 @@ macroString: |-
       {%- set clusterColumns = columns | selectattr('clusterKey', 'defined') | selectattr('clusterKey') | map(attribute='name') | list -%}
 
       {%- if nodePart %}
-          {%- set reason = 'Node-level @partitionBy is not supported. Put a bare @partitionBy on each partition column instead.' %}
-          {{ test_stage('Invalid configuration: partitionBy', false) }}
-          -- {{ reason }}
-          {{ fail_sql(hardFail, reason) }}
-      {%- endif -%}
-
-      {%- set colPart = namespace(withParams=[]) -%}
-      {%- for col in partColumns if col.partitionBy is mapping and col.partitionBy.parameters is defined and col.partitionBy.parameters | length > 0 -%}
-          {%- set colPart.withParams = colPart.withParams + [col.name] -%}
-      {%- endfor -%}
-      {%- if colPart.withParams | length > 0 %}
-          {%- set reason = 'Column-level @partitionBy takes no parameters (found on ' ~ (colPart.withParams | join(', ')) ~ '). Use a bare @partitionBy on each partition column.' %}
+          {%- set reason = 'Node-level @partitionBy is not supported. Put @partitionBy (or @partitionBy(position)) on each partition column instead.' %}
           {{ test_stage('Invalid configuration: partitionBy', false) }}
           -- {{ reason }}
           {{ fail_sql(hardFail, reason) }}
@@ -969,21 +958,24 @@ macroString: |-
   get_partition_by_sql(nodeConfig, nodeColumns)
 
   Description:
-      Builds the PARTITIONED BY clause from the column-level @partitionBy flags (in column order).
-      Partitioning is set on columns only. Databricks partitions by columns only.
+      Builds the PARTITIONED BY clause from the column-level @partitionBy(<position>?) annotation.
+      Columns are ordered by <position> (lowest first); a bare @partitionBy has no position and keeps
+      its column order (the sort is stable). Partitioning is set on columns only.
 
   Examples:
-      @partitionBy on column LOAD_DATE                  -> PARTITIONED BY (`LOAD_DATE`)
-      @partitionBy on columns REGION and LOAD_DATE      -> PARTITIONED BY (`REGION`, `LOAD_DATE`)
-      No annotation                                     -> empty
+      @partitionBy on column LOAD_DATE                          -> PARTITIONED BY (`LOAD_DATE`)
+      @partitionBy on columns REGION and LOAD_DATE              -> PARTITIONED BY (`REGION`, `LOAD_DATE`)
+      @partitionBy(2) on REGION, @partitionBy(1) on LOAD_DATE   -> PARTITIONED BY (`LOAD_DATE`, `REGION`)
+      No annotation                                             -> empty
   ====================================================================================================#}
   {%- macro get_partition_by_sql(nodeConfig, nodeColumns=[]) -%}
       {%- set part = namespace(items=[]) -%}
       {%- for col in nodeColumns | default([]) if col.partitionBy is defined and col.partitionBy -%}
-          {%- set part.items = part.items + ['`' ~ col.name ~ '`'] -%}
+          {%- set partParams = col.partitionBy.parameters if (col.partitionBy is mapping and col.partitionBy.parameters is defined) else [] -%}
+          {%- set part.items = part.items + [{"position": (partParams[0] | int(0)) if partParams | length > 0 else 0, "column": '`' ~ col.name ~ '`'}] -%}
       {%- endfor -%}
       {%- if part.items | length > 0 -%}
-          PARTITIONED BY ({{ part.items | join(', ') }})
+          PARTITIONED BY ({{ part.items | sort(attribute='position') | map(attribute='column') | join(', ') }})
       {%- endif -%}
   {%- endmacro -%}
 
