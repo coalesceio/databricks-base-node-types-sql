@@ -1,0 +1,5 @@
+fileVersion: 1
+id: "986"
+mappingDefinitions: {}
+name: dim_and_fact_nodes_sql_databricks
+type: Environment

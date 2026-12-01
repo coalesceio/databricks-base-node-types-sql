@@ -1,0 +1,178 @@
+{#
+    Copyright (c) 2026 Coalesce. All rights reserved.
+This script and its associated documentation are confidential and proprietary to Coalesce.
+Unauthorized reproduction, distribution, or disclosure of this material is strictly prohibited.
+Coalesce permits you to copy and modify this script for the purposes of using with Coalesce but does not permit copying or modification for any other purpose.
+#}
+{# == Node Type Name           : Fact  == #}
+{# == Node Type Description    : This node creates fact table or view with advanced deployment strategy  == #}
+{#---------------------------------------------------------------------------------------------#}
+
+{#- nsNodeVariables (object paths, materialization types, metaDataChanged) is created and initialized in the shared macros #}
+
+{#- Desired/current materialization type, normalized ("Table " = "table").
+    Empty string when the state is absent (first deploy has no currentState; delete has no desiredState). #}
+{%- set desiredMatType = nsNodeVariables.desiredMatType %}
+{%- set currentMatType = nsNodeVariables.currentMatType %}
+
+{%- if desiredState %}
+
+    {# Validate: the materialization type must be table or view #}
+    {{ validate_materialization_type() }}
+
+    {# Validate: the same tag key applied twice to the node is only a warning (the last value is applied) #}
+    {{ tag_check_duplicates() }}
+
+    {%- if desiredMatType == 'view' %}
+
+        {# Drop the current object if it was another type, or the view moved to another catalog #}
+        {{ object_drop_sql() }}
+
+        {# Renamed / moved within its catalog: ALTER VIEW ... RENAME TO (keeps comments, tags and grants) #}
+        {{ view_rename_sql() }}
+
+        {# Did the view definition change (columns, column comments, SELECT)? Rendered for both states
+           without the view comment, which alone is changed with COMMENT ON #}
+        {%- set viewDefinitionChanged = currentState is defined
+                and currentState != desiredState
+                and view_definition_sql(currentState, false) != view_definition_sql(desiredState, false) %}
+
+        {# CreateSQL for View #}
+        {%- if currentState is not defined
+                or currentMatType != desiredMatType
+                or (nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath and not nsNodeVariables.viewRenamed)
+                or viewDefinitionChanged %}
+            {# First deploy: a typed "create" stage. On a redeploy (recreate) a plain stage, so it runs in template
+               order - Coalesce ran a typed create after the untyped Set Tags that follow it #}
+            {%- if currentState is defined %}
+                {{ stage('Create Fact View') }}
+            {%- else %}
+                {{ stage('Create Fact View', true, "sql", "create") }}
+            {%- endif %}
+            CREATE OR REPLACE VIEW {{ nsNodeVariables.desObjectNameFullPath }}
+            {{ view_definition_sql(desiredState) }}
+
+            {# Unity Catalog tags are not part of CREATE VIEW: set them after it #}
+            {{ alter_tags_sql('VIEW', nsNodeVariables.desObjectNameFullPath, none, config.tag, true) }}
+
+        {%- elif currentState != desiredState %}
+
+            {# Definition unchanged: Alter View Comment / Unset Tags / Set Tags for only what changed #}
+            {%- set viewOptionsAlter = view_options_alter_sql(currentState, desiredState) | trim %}
+            {%- if viewOptionsAlter | length > 0 %}
+                {{ viewOptionsAlter }}
+            {%- else %}
+                {# Nothing altered (e.g. tests or run settings): record a metadata-only change #}
+                {{ alter_metadata_sql() }}
+            {%- endif %}
+
+        {%- endif %}
+
+    {%- elif desiredMatType == 'table' %}
+
+        {# Validate the Fact's annotations (hard fail: CREATE does not fail a test stage on row count) #}
+        {{ validate_fact_requirements(true) }}
+
+        {# Validate: partition on the node or on columns (not both), not combined with clustering, at most 4 cluster columns #}
+        {{ validate_partition_cluster() }}
+
+        {# Column defaults are not supported: @defaultValue is ignored, with a warning #}
+        {{ default_value_warning_sql() }}
+
+        {# Drop the current object if it was another type #}
+        {{ object_drop_sql() }}
+
+        {%- set nsConfigVariables = namespace(options = "", partitionBy = "", clusterBy = "", primaryKey = "", primaryKeyColumns = [], createTable = false) %}
+
+        {# Initialise the variables necessary for create of table #}
+        {%- set nsConfigVariables.partitionBy = get_partition_by_sql(config, columns) | trim %}
+        {%- set nsConfigVariables.clusterBy = get_clusterby_sql(columns) | trim %}
+        {%- set nsConfigVariables.primaryKey = get_primary_key_sql(columns) | trim %}
+        {%- set pkColumns = namespace(items=[]) %}
+        {{- get_primary_key_columns(columns, pkColumns) }}
+        {%- set nsConfigVariables.primaryKeyColumns = pkColumns.items %}
+        {%- set nsConfigVariables.options = get_object_options_sql(config, node.description, false, columns) | trim %}
+
+        {# Databricks cannot alter these on an existing table: a partitioning change recreates it.
+           (A clustering change is altered in place; a move to another catalog / schema goes through the clone.) #}
+        {%- if currentState is defined and currentMatType == desiredMatType
+                and ((get_partition_by_sql(currentState.config, currentState.columns) | trim | lower) != (nsConfigVariables.partitionBy | lower)) %}
+            {%- set nsConfigVariables.createTable = true %}
+        {%- endif %}
+
+        {%- if currentState is not defined or currentMatType != desiredMatType or nsConfigVariables.createTable %}
+
+            {# Drop current table before recreating it #}
+            {%- if nsConfigVariables.createTable %}
+                {{ stage('Drop Current ' + currentMatType + ' - ' + currentState.node.name) }}
+                DROP {{ drop_materialization(currentMatType) }} {{ nsNodeVariables.curObjectNameFullPath }}
+                {%- set nsNodeVariables.metaDataChanged = true %}
+            {%- endif %}
+
+            {# CreateSQL for Table #}
+            {# First deploy: a typed "create" stage. On a redeploy (recreate) a plain stage, so it runs in template
+               order - Coalesce ran a typed create after the untyped Set Tags that follow it #}
+            {%- if currentState is defined %}
+                {{ stage('Create Fact Table') }}
+            {%- else %}
+                {{ stage('Create Fact Table', true, "sql", "create") }}
+            {%- endif %}
+            CREATE OR REPLACE TABLE {{ nsNodeVariables.desObjectNameFullPath }}
+            (
+                {%- for col in columns %}
+                    `{{ col.name }}` {{ col.dataType }}
+                    {%- if col.nullable == false or col.name in nsConfigVariables.primaryKeyColumns %} NOT NULL {%- endif %}
+                    {%- if col.description | trim | length > 0 %} COMMENT '{{ sql_string(col.description | trim) }}' {%- endif %}
+                    {%- if not loop.last or nsConfigVariables.primaryKey | length > 0 -%}, {%- endif %}
+                {%- endfor %}
+                {%- if nsConfigVariables.primaryKey | length > 0 %}
+                    {{ nsConfigVariables.primaryKey }}
+                {%- endif %}
+            )
+            {{ nsConfigVariables.partitionBy }}
+            {{ nsConfigVariables.clusterBy }}
+            {{ nsConfigVariables.options }}
+
+            {# Unity Catalog tags are not part of CREATE TABLE: set them after it - node-level @tag ("Set Tags"), then column-level @tag ("Set Tags: `col`") #}
+            {{ alter_tags_sql('TABLE', nsNodeVariables.desObjectNameFullPath, none, config.tag, true) }}
+            {{ set_column_tags_sql(nsNodeVariables.desObjectNameFullPath) }}
+
+        {%- elif currentState is defined and currentState != desiredState and currentMatType == desiredMatType %}
+
+            {# NOT NULL cannot be applied to a column added to an existing Databricks table: warn only #}
+            {{ alter_column_warnings_sql() }}
+
+            {# Every alter runs on the clone (nsNodeVariables.alterObjectNameFullPath) #}
+            {%- set alterSql %}
+
+                {# Alter Column: data type, nullability, comment (old column names) #}
+                {{ alter_modify_columns_sql() }}
+
+                {# Add Column #}
+                {{ alter_add_columns_sql() }}
+
+                {# Rename Column (matched by @id) #}
+                {{ alter_rename_columns_sql() }}
+
+                {# Delete Column #}
+                {{ alter_drop_columns_sql() }}
+
+            {%- endset %}
+
+            {# Rename Table -> Clone Table -> column / clustering / primary key changes on the clone -> Replace Table using Clone -> changed comment and tags on the live table #}
+            {{ alter_clone_swap_sql(alterSql) }}
+
+            {# Delete Table (the clone): last stage, once the table is replaced #}
+            {{ alter_delete_clone_sql() }}
+
+            {# Nothing above altered the table: record a metadata-only change #}
+            {{ alter_metadata_sql() }}
+        {%- endif %}
+    {%- endif %}
+
+{%- elif currentState is defined and desiredState is not defined %}
+
+    {# Node deleted: drop the current object #}
+    {{ object_drop_sql() }}
+
+{%- endif %}
