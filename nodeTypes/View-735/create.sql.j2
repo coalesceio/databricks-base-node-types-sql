@@ -11,6 +11,10 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
 {#- nsNodeVariables (object paths, materialization types, viewRenamed, metaDataChanged) is created
     and initialized in the shared macros #}
 
+{#- The declared @materializationType lands on config (not node.materializationType) on this
+    advanced-deploy node type: re-derive the materialization types from it #}
+{{- sqlview_init_mat_types() }}
+
 {%- if desiredState %}
 
     {# Validate: @materializationType must be view #}

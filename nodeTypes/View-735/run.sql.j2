@@ -8,6 +8,9 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
 {# == Node Type Description    : No load for a view; runs the configured data quality tests  == #}
 {#---------------------------------------------------------------------------------------------#}
 
+{# == The declared @materializationType lands on config, not node.materializationType == #}
+{%- set nsNodeVariables.desiredMatType = sqlview_mat_type({'config': config, 'node': node}) | trim %}
+
 {# == Validate: @materializationType must be view == #}
 {{ validate_materialization_type(['view']) }}
 

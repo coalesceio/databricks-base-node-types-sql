@@ -1717,6 +1717,54 @@ macroString: |-
   ===========================================================================#}
 
   {#===========================================================================
+    sqlview_mat_type(state): the node's normalized materialization type. On an advanced-deploy
+    node type that declares @materializationType, the annotation is NOT reserved: its value lands
+    on config.materializationType and node.materializationType keeps its default ('table'). So the
+    declared annotation is read first, node.materializationType only when it is absent.
+    state is desiredState / currentState, or {'config': config, 'node': node} in the run template.
+  ===========================================================================#}
+  {%- macro sqlview_mat_type(state) -%}
+      {%- set cfg = state.config.materializationType if state.config is defined and state.config and state.config.materializationType is defined else none -%}
+      {%- if cfg is mapping and cfg.parameters is defined and cfg.parameters | length > 0 -%}
+          {%- set value = cfg.parameters[0] -%}
+      {%- elif cfg is string and cfg | trim | length > 0 -%}
+          {%- set value = cfg -%}
+      {%- else -%}
+          {%- set value = state.node.materializationType if state.node is defined and state.node else '' -%}
+      {%- endif -%}
+      {{- get_materialization_type(value) -}}
+  {%- endmacro -%}
+
+  {#===========================================================================
+    sqlview_init_mat_types(): sets nsNodeVariables.desiredMatType / currentMatType from
+    sqlview_mat_type() and recomputes what initialize_node_variables() derived from them
+    (alterObjectNameFullPath, viewRenamed). Call first in the SQL View create template.
+  ===========================================================================#}
+  {%- macro sqlview_init_mat_types() -%}
+      {%- if desiredState is defined and desiredState -%}
+          {%- set nsNodeVariables.desiredMatType = sqlview_mat_type(desiredState) | trim -%}
+      {%- endif -%}
+      {%- if currentState is defined and currentState -%}
+          {%- set nsNodeVariables.currentMatType = sqlview_mat_type(currentState) | trim -%}
+      {%- endif -%}
+      {%- if currentState is defined and currentState and desiredState is defined and desiredState -%}
+          {%- set currentCatalog = currentState.storageLocations
+                                    | selectattr('name', 'equalto', currentState.node.location.name)
+                                    | map(attribute='database') | first -%}
+          {%- set desiredCatalog = desiredState.storageLocations
+                                    | selectattr('name', 'equalto', desiredState.node.location.name)
+                                    | map(attribute='database') | first -%}
+          {%- set nsNodeVariables.alterObjectNameFullPath = nsNodeVariables.desObjectNameFullPath
+                                                            if nsNodeVariables.desiredMatType == 'view'
+                                                            else nsNodeVariables.cloneObjectNameFullPath -%}
+          {%- set nsNodeVariables.viewRenamed = nsNodeVariables.currentMatType == 'view'
+                                                 and nsNodeVariables.desiredMatType == 'view'
+                                                 and nsNodeVariables.curObjectNameFullPath != nsNodeVariables.desObjectNameFullPath
+                                                 and (currentCatalog | string | lower) == (desiredCatalog | string | lower) -%}
+      {%- endif -%}
+  {%- endmacro -%}
+
+  {#===========================================================================
     sqlview_column_tags_sql(setAll): column-level Unity Catalog tags of the view, one
     "Unset Tags: `col`" / "Set Tags: `col`" pair per column (ALTER VIEW ... ALTER COLUMN `col`
     SET / UNSET TAGS - needs Databricks SQL 2026.47+ / Databricks Runtime 19+). Each column is
