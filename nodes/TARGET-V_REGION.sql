@@ -5,6 +5,6 @@
 @tag("domain", "geography")
 SELECT
   `region`.`r_regionkey` AS `R_REGIONKEY` @description("Region key") @not_null @uniqueness,
-  `region`.`r_name`      AS `R_NAME`      @description("Region name"),
+  `region`.`r_name`      AS `R_NAME`      @description("Region name") @tag("pii", "none"),
   `region`.`r_comment`   AS `R_COMMENT`
 FROM {{ ref("SRC", "region") }} `region`

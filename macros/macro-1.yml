@@ -842,9 +842,10 @@ macroString: |-
     key is applied more than once to the node or to one column — a Databricks table, view or column holds
     one value per tag key, so the last @tag for that key is the one applied. Non-blocking
     "Warning: Column Tags Ignored" when a view has column-level @tag (column tags are applied to tables
-    only). Call at the start of create, before any DDL.
+    only). Call at the start of create, before any DDL. viewColumnTags=true (SQL View node) skips that
+    second warning: the node applies column tags to its view with ALTER VIEW ... ALTER COLUMN ... SET TAGS.
   ===========================================================================#}
-  {%- macro tag_check_duplicates() -%}
+  {%- macro tag_check_duplicates(viewColumnTags=false) -%}
       {%- set dupes = namespace(items=[]) -%}
       {%- set uniqueTags = namespace(entries=[]) -%}
       {{- get_unique_tags(config.tag, uniqueTags) -}}
@@ -868,7 +869,7 @@ macroString: |-
       {%- endif -%}
 
       {%- set taggedColumns = columns | selectattr('tag', 'defined') | selectattr('tag') | map(attribute='name') | list -%}
-      {%- if nsNodeVariables.desiredMatType == 'view' and taggedColumns | length > 0 %}
+      {%- if nsNodeVariables.desiredMatType == 'view' and not viewColumnTags and taggedColumns | length > 0 %}
           {{ test_stage('Warning: Column Tags Ignored: ' + node.name, true) }}
           -- @tag is set on column(s) {{ taggedColumns | join(', ') }} of a view. Column tags are applied to tables only, so these tags are not applied.
           -- Tag the columns of the underlying table instead, or use a node-level @tag to tag the view.
@@ -880,7 +881,8 @@ macroString: |-
     alter_tags_sql(objectKind, path, curTagList, desTagList, setAll, columnName): Unity Catalog tags are
     applied with ALTER: "Unset Tags" for keys no longer set, "Set Tags" for new / changed keys (every key
     when setAll, e.g. after a create or replace). objectKind TABLE / VIEW. With columnName the tags of that
-    column are altered instead (ALTER TABLE ... ALTER COLUMN `col` SET / UNSET TAGS), in stages
+    column are altered instead (ALTER TABLE / VIEW ... ALTER COLUMN `col` SET / UNSET TAGS - the VIEW form
+    needs Databricks SQL 2026.47+ / Databricks Runtime 19+), in stages
     "Unset Tags: `col`" / "Set Tags: `col`".
   ===========================================================================#}
   {%- macro alter_tags_sql(objectKind, path, curTagList, desTagList, setAll=false, columnName=none) -%}
@@ -1052,11 +1054,12 @@ macroString: |-
     set_column_tags_sql(path): one "Set Tags: `col`" stage per column with a column-level @tag
     (ALTER TABLE ... ALTER COLUMN `col` SET TAGS (...)), run after CREATE TABLE. The tags are not
     written inline (`col` <type> WITH TAGS (...)): Coalesce validates the create with EXPLAIN,
-    which does not accept a column WITH TAGS clause.
+    which does not accept a column WITH TAGS clause. objectKind 'VIEW' tags the columns of a view
+    (ALTER VIEW ... ALTER COLUMN `col` SET TAGS).
   ===========================================================================#}
-  {%- macro set_column_tags_sql(path) -%}
+  {%- macro set_column_tags_sql(path, objectKind='TABLE') -%}
       {%- for col in columns if col.tag is defined and col.tag %}
-          {{ alter_tags_sql('TABLE', path, none, col.tag, true, col.name) }}
+          {{ alter_tags_sql(objectKind, path, none, col.tag, true, col.name) }}
       {%- endfor %}
   {%- endmacro -%}
 
@@ -1714,12 +1717,35 @@ macroString: |-
   ===========================================================================#}
 
   {#===========================================================================
+    sqlview_column_tags_sql(setAll): column-level Unity Catalog tags of the view, one
+    "Unset Tags: `col`" / "Set Tags: `col`" pair per column (ALTER VIEW ... ALTER COLUMN `col`
+    SET / UNSET TAGS - needs Databricks SQL 2026.47+ / Databricks Runtime 19+). Each column is
+    compared with the current column of the same id (when the current object is a view): removed
+    keys are unset, new / changed keys set - every desired key when setAll (after a create or
+    recreate). '' when no column tag changed.
+  ===========================================================================#}
+  {%- macro sqlview_column_tags_sql(setAll=false) -%}
+      {%- set hasCurrentView = currentState is defined and currentState and nsNodeVariables.currentMatType == 'view' -%}
+      {%- for desCol in columns -%}
+          {%- set idMatch = namespace(items=[]) -%}
+          {%- if hasCurrentView -%}
+              {{- match_columns_by_id(currentState.columns, desCol.id, idMatch) -}}
+          {%- endif -%}
+          {%- set curColTags = (idMatch.items | first).tag if idMatch.items and (idMatch.items | first).tag is defined else none -%}
+          {%- if (desCol.tag is defined and desCol.tag) or curColTags %}
+              {{ alter_tags_sql('VIEW', nsNodeVariables.desObjectNameFullPath, curColTags, desCol.tag | default(none), setAll, desCol.name) }}
+          {%- endif -%}
+      {%- endfor -%}
+  {%- endmacro -%}
+
+  {#===========================================================================
     sqlview_create_sql(curTagList): "Create View" — CREATE OR REPLACE VIEW with the column list,
     column comments, view COMMENT and AS SELECT, then the node-level Unity Catalog tags
-    ("Unset Tags" / "Set Tags": tags are not part of CREATE VIEW). On the first deploy
-    (no currentState) the stage is typed "create"; on a recreate it is a plain stage so it runs
-    in template order, before the tag stages. curTagList is the current @tag list on a recreate,
-    so tags removed from the node are unset; every desired tag is set again.
+    ("Unset Tags" / "Set Tags": tags are not part of CREATE VIEW) and the column-level tags
+    ("Unset Tags: `col`" / "Set Tags: `col`"). On the first deploy (no currentState) the stage is
+    typed "create"; on a recreate it is a plain stage so it runs in template order, before the tag
+    stages. curTagList is the current node @tag list on a recreate, so tags removed from the node
+    are unset; every desired node and column tag is set again.
   ===========================================================================#}
   {%- macro sqlview_create_sql(curTagList=none) -%}
       {%- if currentState is defined and currentState %}
@@ -1732,6 +1758,7 @@ macroString: |-
       {%- set nsNodeVariables.metaDataChanged = true -%}
 
       {{ alter_tags_sql('VIEW', nsNodeVariables.desObjectNameFullPath, curTagList, config.tag, true) }}
+      {{ sqlview_column_tags_sql(true) }}
   {%- endmacro -%}
 
   {#===========================================================================

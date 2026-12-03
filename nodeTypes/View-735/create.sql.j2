@@ -16,8 +16,9 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
     {# Validate: @materializationType must be view #}
     {{ validate_materialization_type(['view']) }}
 
-    {# Warn (non-failing): the same tag key applied twice keeps the last value; column-level @tag is ignored on a view #}
-    {{ tag_check_duplicates() }}
+    {# Warn (non-failing): the same tag key applied twice keeps the last value. Column-level @tag is applied
+       to the view's columns (ALTER VIEW ... ALTER COLUMN ... SET TAGS), so no "Column Tags Ignored" warning #}
+    {{ tag_check_duplicates(true) }}
 
     {# Warn (non-failing): @notNull / @defaultValue are ignored on a view #}
     {{ sqlview_ignored_annotations_check() }}
@@ -43,13 +44,13 @@ Coalesce permits you to copy and modify this script for the purposes of using wi
 
         {%- if recreateView %}
 
-            {# Recreate with the full definition; removed tags are unset, the rest set again #}
+            {# Recreate with the full definition; removed node / column tags are unset, the rest set again #}
             {{ sqlview_create_sql(currentState.config.tag if nsNodeVariables.currentMatType == 'view' else none) }}
 
         {%- else %}
 
-            {# Definition unchanged: Alter View Comment / Unset Tags / Set Tags for only what changed #}
-            {%- set viewOptionsAlter = view_options_alter_sql(currentState, desiredState) | trim %}
+            {# Definition unchanged: Alter View Comment / Unset Tags / Set Tags (view, then each column) for only what changed #}
+            {%- set viewOptionsAlter = (view_options_alter_sql(currentState, desiredState) ~ sqlview_column_tags_sql(false)) | trim %}
             {%- if viewOptionsAlter | length > 0 %}
                 {{ viewOptionsAlter }}
                 {%- set nsNodeVariables.metaDataChanged = true %}

@@ -36,7 +36,7 @@ metadata:
             • Applies a Unity Catalog tag to this view (ALTER VIEW ... SET TAGS) after it is created.
             • Repeat the annotation to apply multiple tags; a tag key can only be used once per view (the last value wins, with a warning).
             • On redeployment only changed tags are set, and removed tags are unset with UNSET TAGS.
-            • Column-level tags are not supported on views — tag the columns of the underlying table instead.
+            • To tag a column, put @tag on the column instead.
           allowsMultiple: true
           parameters:
             - name: tagName
@@ -86,6 +86,26 @@ metadata:
                 - After
 
         column:
+
+        - name: tag
+          description: |-
+            • Applies a Unity Catalog tag to this column of the view, e.g. @tag("pii", "email").
+            • Set after the view is created, one "Set Tags: `<column>`" stage per tagged column (ALTER VIEW ... ALTER COLUMN ... SET TAGS); on redeployment only changed tags are set, and removed ones unset with UNSET TAGS.
+            • Repeat the annotation to apply multiple tags; a tag key can only be used once per column (the last value wins, with a warning).
+            • Needs Databricks SQL 2026.47+ or Databricks Runtime 19+.
+          allowsMultiple: true
+          parameters:
+            - name: tagName
+              type: string
+              description: • Tag key.
+              isRequired: true
+              example: pii
+
+            - name: tagValue
+              type: string
+              description: • Tag value.
+              isRequired: true
+              example: email
 
         - name: inHash
           description: |-
