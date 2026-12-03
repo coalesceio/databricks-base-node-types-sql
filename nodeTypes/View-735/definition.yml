@@ -16,35 +16,40 @@ metadata:
     annotations:
         node:
 
-        - name: secure
+        - name: materializationType
           description: |-
-            • Creates the view as a 𝗦𝗘𝗖𝗨𝗥𝗘 𝗩𝗜𝗘𝗪 — the definition is hidden from non-owners.
-            • Adding or removing it alters the view in place (SET / UNSET SECURE).
-          isRequired: false
-
+            • Materialization type of this node — always 𝘃𝗶𝗲𝘄.
+            • Added automatically when the node is created; keep it as @materializationType("view") so the node's metadata records a view (without it Coalesce defaults to table).
+            • Any other value fails create and run.
+          isRequired: true
+          parameters:
+            - name: type
+              type: string
+              isRequired: true
+              default: view
+              example: view
+              options:
+                - view
 
         - name: tag
           description: |-
-            • Applies a Snowflake tag to this view.
-            • Repeat the annotation to apply multiple tags.
-            • Tag names are case-sensitive — "PII" and "pii" are different tags.
-            • The tag's location defaults to this node's own location.
+            • Applies a Unity Catalog tag to this view (ALTER VIEW ... SET TAGS) after it is created.
+            • Repeat the annotation to apply multiple tags; a tag key can only be used once per view (the last value wins, with a warning).
+            • On redeployment only changed tags are set, and removed tags are unset with UNSET TAGS.
+            • Column-level tags are not supported on views — tag the columns of the underlying table instead.
           allowsMultiple: true
           parameters:
-            - name: name
+            - name: tagName
               type: string
-              description: Name of the tag (must already exist in Snowflake). Case-sensitive.
+              description: • Tag key.
               isRequired: true
+              example: cost_center
 
-            - name: value
+            - name: tagValue
               type: string
-              description: Value to assign to the tag.
+              description: • Tag value.
               isRequired: true
-
-            - name: storageLocation
-              type: string
-              description: Storage location the tag lives in. Defaults to this node's own location.
-              isRequired: false
+              example: finance
 
         - name: disableTests
           description: |-
@@ -81,29 +86,6 @@ metadata:
                 - After
 
         column:
-
-        - name: tag
-          description: |-
-            • Applies a Snowflake tag to this column.
-            • Repeat the annotation to apply multiple tags.
-            • Tag names are case-sensitive — "PII" and "pii" are different tags.
-            • The tag's location defaults to this node's own location.
-          allowsMultiple: true
-          parameters:
-            - name: name
-              type: string
-              description: Name of the tag (must already exist in Snowflake). Case-sensitive.
-              isRequired: true
-
-            - name: value
-              type: string
-              description: Value to assign to the tag.
-              isRequired: true
-
-            - name: storageLocation
-              type: string
-              description: Storage location the tag lives in. Defaults to this node's own location.
-              isRequired: false
 
         - name: inHash
           description: |-
@@ -286,20 +268,20 @@ metadata:
           {%- macro ref_raw(location_name, node_name) -%}
             {% raw %}{{ ref('{% endraw %}{{ location_name }}{% raw %}', '{% endraw %}{{ node_name }}{% raw %}') }}{% endraw %}
           {%- endmacro -%}
-          @materializationType("View")
+          @materializationType("view")
           SELECT
           {%- for dep in sources[0].dependencies %}
             {%- set outer = loop %}
             {%- for col in dep.columns %}
-              "{{ dep.node.name }}"."{{ col.name }}" AS "{{ col.name }}"{% if not (outer.last and loop.last) %},{% endif %}
+              `{{ dep.node.name }}`.`{{ col.name }}` AS `{{ col.name }}`{% if not (outer.last and loop.last) %},{% endif %}
             {%- endfor %}
           {%- endfor %}
           {% for dep in sources[0].dependencies -%}
             {%- if loop.first -%}
-              FROM {{ ref_raw(dep.node.location.name, dep.node.name) }} "{{ dep.node.name }}"
+              FROM {{ ref_raw(dep.node.location.name, dep.node.name) }} `{{ dep.node.name }}`
             {%- else %}
-              INNER JOIN {{ ref_raw(dep.node.location.name, dep.node.name) }} "{{ dep.node.name }}"
-              ON "{{ sources[0].dependencies[0].node.name }}".JOIN_COLUMN = "{{ dep.node.name }}".JOIN_COLUMN
+              INNER JOIN {{ ref_raw(dep.node.location.name, dep.node.name) }} `{{ dep.node.name }}`
+              ON `{{ sources[0].dependencies[0].node.name }}`.JOIN_COLUMN = `{{ dep.node.name }}`.JOIN_COLUMN
             {%- endif -%}
           {%- endfor %}
 name: View

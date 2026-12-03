@@ -1706,5 +1706,54 @@ macroString: |-
         {%- endif -%}
 
     {%- endmacro -%}
+
+  {#===========================================================================
+    SECTION 8: SQL View node (View-SQLView). View-only macros; nothing above is changed.
+    The view itself is built with the shared view macros: view_definition_sql,
+    view_rename_sql, view_options_alter_sql, alter_tags_sql and object_drop_sql.
+  ===========================================================================#}
+
+  {#===========================================================================
+    sqlview_create_sql(curTagList): "Create View" — CREATE OR REPLACE VIEW with the column list,
+    column comments, view COMMENT and AS SELECT, then the node-level Unity Catalog tags
+    ("Unset Tags" / "Set Tags": tags are not part of CREATE VIEW). On the first deploy
+    (no currentState) the stage is typed "create"; on a recreate it is a plain stage so it runs
+    in template order, before the tag stages. curTagList is the current @tag list on a recreate,
+    so tags removed from the node are unset; every desired tag is set again.
+  ===========================================================================#}
+  {%- macro sqlview_create_sql(curTagList=none) -%}
+      {%- if currentState is defined and currentState %}
+          {{ stage('Create View') }}
+      {%- else %}
+          {{ stage('Create View', true, "sql", "create") }}
+      {%- endif %}
+      CREATE OR REPLACE VIEW {{ nsNodeVariables.desObjectNameFullPath }}
+      {{ view_definition_sql(desiredState) }}
+      {%- set nsNodeVariables.metaDataChanged = true -%}
+
+      {{ alter_tags_sql('VIEW', nsNodeVariables.desObjectNameFullPath, curTagList, config.tag, true) }}
+  {%- endmacro -%}
+
+  {#===========================================================================
+    sqlview_ignored_annotations_check(): non-failing "Warning: Ignored Annotations: <node>" listing
+    columns with @notNull or @defaultValue — a Databricks view has no column constraints or
+    defaults, so they are not applied. Creation continues.
+  ===========================================================================#}
+  {%- macro sqlview_ignored_annotations_check() -%}
+      {%- set ns = namespace(items=[]) -%}
+      {%- for col in columns -%}
+          {%- if col.nullable == false -%}
+              {%- set ns.items = ns.items + [col.name ~ ': @notNull'] -%}
+          {%- endif -%}
+          {%- if col.defaultValue | default('', true) | string | trim | length > 0 -%}
+              {%- set ns.items = ns.items + [col.name ~ ': @defaultValue'] -%}
+          {%- endif -%}
+      {%- endfor -%}
+      {%- if ns.items | length > 0 %}
+          {{ test_stage('Warning: Ignored Annotations: ' + node.name, true) }}
+          -- @notNull and @defaultValue are not supported on a Databricks view and are ignored: {{ ns.items | join(', ') }}
+          SELECT 1 AS MESSAGE
+      {%- endif %}
+  {%- endmacro -%}
 name: macro
 type: Macro
