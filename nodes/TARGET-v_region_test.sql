@@ -3,6 +3,6 @@
 @materializationType("view")
 SELECT
     `region`.`r_regionkey` AS `r_regionkey`,
-    `region`.`r_name` AS `r_name`,
+    `region`.`r_name` AS `r_name` @tag("pii", "email"),
     `region`.`r_comment` AS `r_comment`
 FROM {{ ref('SRC', 'region') }} `region`
