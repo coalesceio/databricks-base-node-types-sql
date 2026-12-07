@@ -10,7 +10,7 @@ SELECT
     WHEN is_account_group_member('admins') THEN `region`.`r_comment`
     ELSE '*** masked ***'
   END                    AS `R_COMMENT`   @description("Real comment for admins, masked for everyone else"),
-  current_user()         AS `VIEWED_BY`   @description("User running the query")
+  CAST(current_user() AS STRING)         AS `VIEWED_BY`   @description("User running the query")
 FROM {{ ref("SRC", "region") }} `region`
 WHERE is_account_group_member('admins')
    OR `region`.`r_name` <> 'MIDDLE EAST'
