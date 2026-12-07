@@ -5,7 +5,6 @@
 @tag("access", "dynamic")
 SELECT
   `region`.`r_regionkey` AS `R_REGIONKEY` @description("Region key"),
-  `region`.`r_name`      AS `R_NAME`      @description("Region name"),
   CASE
     WHEN is_account_group_member('admins') THEN `region`.`r_comment`
     ELSE '*** masked ***'

@@ -5,5 +5,5 @@
 SELECT
   `region`.`r_regionkey` AS `R_REGIONKEY`,
   `region`.`r_name`      AS `R_NAME`      @tag("pii", "email"),
-  `region`.`r_comment`   AS `R_COMMENT`   @tag("pii", "free_text") @tag("sensitivity", "low")
+  `region`.`r_comment`   AS `R_COMMENT`   @tag("pii", "free_text")
 FROM {{ ref("SRC", "region") }} `region`

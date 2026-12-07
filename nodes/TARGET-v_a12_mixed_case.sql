@@ -5,5 +5,6 @@
 SELECT
   `region`.`r_regionkey` AS `Region Key`  @tag("pii", "none"),
   `region`.`r_name`      AS `regionName`,
-  `region`.`r_comment`   AS `Region-Comment`
+  `region`.`r_comment`   AS `Region-Comment`,
+  `region`.`r_comment`   AS `Region-Comment_NEW`
 FROM {{ ref("SRC", "region") }} `region`

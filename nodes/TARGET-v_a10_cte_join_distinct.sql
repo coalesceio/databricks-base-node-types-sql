@@ -14,3 +14,4 @@ SELECT DISTINCT
 FROM {{ ref("SRC", "region") }} `region`
 INNER JOIN `named_regions` `nr`
   ON `region`.`r_regionkey` = `nr`.`r_regionkey`
+  WHERE `region`.`r_regionkey` = 1 

@@ -4,7 +4,7 @@
 @description("A4 - three node-level tags")
 @tag("cost_center", "finance")
 @tag("domain", "geography")
-@tag("owner", "data_team")
+@tag("owner", "data_team_new")
 SELECT
   `region`.`r_regionkey` AS `R_REGIONKEY`,
   `region`.`r_name`      AS `R_NAME`,
