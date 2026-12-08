@@ -807,14 +807,6 @@ If a Fact Node is deleted from a SQL Workspace, that SQL Workspace is committed 
 
 The View node is a dedicated node type for Databricks views built from hand-written SQL. Use it for logic that should always reflect the latest upstream data without storing a copy, such as a reporting layer, a renamed or filtered projection of a table, or a [dynamic view](#dynamic-view) that masks columns or filters rows by user or group. The view is created at deploy time with `CREATE OR REPLACE VIEW`; a run loads nothing and only executes the configured data quality tests.
 
-Compared to a Work, Dimension or Fact node with `@materializationType("view")`, the View node type:
-
-* tags the view's **columns** as well as the view (`ALTER VIEW … ALTER COLUMN … SET TAGS`),
-* changes only what changed on redeploy: a comment or tag change is an `ALTER`, not a recreate,
-* has no table-only annotations (`@writeMode`, `@preSQL`, `@postSQL`, `@partitionBy`, `@clusterKey`, `@primaryKey`), so there is nothing to ignore.
-
-Databricks has no `SECURE` views, change tracking or `COPY GRANTS` on views, so those options of the Snowflake View node type are not available.
-
 ### View Node Configuration
 
 The View Node type has three configuration groups:
